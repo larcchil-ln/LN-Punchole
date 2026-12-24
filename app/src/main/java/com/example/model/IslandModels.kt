@@ -41,6 +41,7 @@ sealed class IslandItem {
         val title: String,
         val text: String,
         val appIcon: Bitmap? = null,
+        val senderAvatar: Bitmap? = null,
         val dominantColorArgb: Long? = null,
         val actions: List<IslandAction> = emptyList(),
         val isFromSystemListener: Boolean = true,
@@ -115,6 +116,7 @@ data class OverlayState(
     val queueIndex: Int = 0,
     val sizeMode: IslandSizeMode = IslandSizeMode.IDLE,
     val isReplyInputFocused: Boolean = false,
+    val isReplyModeOpen: Boolean = false,
     val isFullscreenOrLandscape: Boolean = false,
     val isServiceConnected: Boolean = false,
     val isScreenOn: Boolean = true,
@@ -125,6 +127,10 @@ data class OverlayState(
     val hapticNonce: Long = 0L,
     val lastHapticPattern: com.example.data.HapticPattern = com.example.data.HapticPattern.SHORT,
     val mediaChangePopupNonce: Long = 0L,
+    val batteryLevel: Int = -1,
+    val isCharging: Boolean = false,
+    val batteryPopupNonce: Long = 0L,
+    val activeMedia: IslandItem.MediaItem? = null,
 )
 
 data class PermissionStatus(

@@ -576,3 +576,305 @@ private fun DrawScope.drawStylePill(
         }
     }
 }
+
+/**
+ * Warna dinamis cincin pengisian daya:
+ * - < 20%   : Merah (#FF4D6D)
+ * - 20–60%  : Kuning (#FFD166)
+ * - > 60%   : Hijau (#2CE59B)
+ */
+fun chargingColorForLevel(level: Int): Color {
+    val safe = level.coerceIn(0, 100)
+    return when {
+        safe < 20 -> Color(0xFFFF4D6D)
+        safe <= 60 -> Color(0xFFFFD166)
+        else -> Color(0xFF2CE59B)
+    }
+}
+
+fun chargingSecondaryColorForLevel(level: Int): Color {
+    val safe = level.coerceIn(0, 100)
+    return when {
+        safe < 20 -> Color(0xFFFF99AC)
+        safe <= 60 -> Color(0xFFFFF1A8)
+        safe >= 99 -> Color(0xFFFFE57F)
+        else -> Color(0xFF8CFFD0)
+    }
+}
+
+/**
+ * Cincin progres pengisian daya di sekeliling lubang kamera:
+ * - Selalu aktif selama dicas (berhenti saat layar mati).
+ * - Mengisi busur sesuai persentase baterai.
+ * - Titik cahaya mengalir di sepanjang busur dan bersinar di ujung pengisian.
+ * - Berkilau halus (sparkle shimmer) saat penuh (>= 99%).
+ */
+@Composable
+fun ChargingRingCanvas(
+    batteryLevel: Int,
+    isScreenOn: Boolean,
+    intensity: Float,
+    strokeWidthDp: Dp,
+    padDp: Dp,
+    cameraWidthDp: Dp,
+    cameraHeightDp: Dp,
+    modifier: Modifier = Modifier,
+) {
+    if (!isScreenOn) return
+    val clampedLevel = batteryLevel.coerceIn(0, 100)
+    val isFull = clampedLevel >= 99
+    val primary = chargingColorForLevel(clampedLevel)
+    val secondary = chargingSecondaryColorForLevel(clampedLevel)
+
+    val phase = rememberInfiniteTransition(label = "chargingRingLoop").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (isFull) 2200 else 1850, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "chargingPhase",
+    ).value
+
+    val clampedIntensity = intensity.coerceIn(0.2f, 1f)
+    val sweepFraction = (clampedLevel / 100f).coerceIn(0.04f, 1f)
+    val sweepDeg = sweepFraction * 360f
+
+    Canvas(modifier = modifier.fillMaxSize()) {
+        val padPx = padDp.toPx()
+        val w = cameraWidthDp.toPx()
+        val h = cameraHeightDp.toPx()
+        val cx = padPx + w / 2f
+        val cy = padPx + h / 2f
+        val strokePx = strokeWidthDp.toPx().coerceIn(2.2.dp.toPx(), 4.8.dp.toPx())
+        val r = (minOf(w, h) / 2f) + strokePx * 0.55f
+
+        // Halo lembut di balik cincin baterai
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    primary.copy(alpha = (if (isFull) 0.30f else 0.22f) * clampedIntensity),
+                    Color.Transparent,
+                ),
+                center = Offset(cx, cy),
+                radius = r + 6.dp.toPx(),
+            ),
+            radius = r + 6.dp.toPx(),
+            center = Offset(cx, cy),
+        )
+
+        // Track dasar tipis redup
+        drawCircle(
+            color = primary.copy(alpha = 0.20f * clampedIntensity),
+            radius = r,
+            center = Offset(cx, cy),
+            style = Stroke(width = strokePx * 0.8f),
+        )
+
+        // Busur progres terisi sesuai persen baterai
+        drawArc(
+            brush = if (isFull) {
+                Brush.sweepGradient(
+                    colorStops = arrayOf(
+                        0.0f to primary,
+                        0.4f to secondary,
+                        0.75f to Color.White,
+                        1.0f to primary,
+                    ),
+                    center = Offset(cx, cy),
+                )
+            } else {
+                Brush.sweepGradient(
+                    colorStops = arrayOf(
+                        0.0f to primary.copy(alpha = 0.85f),
+                        0.5f to secondary,
+                        1.0f to primary,
+                    ),
+                    center = Offset(cx, cy),
+                )
+            },
+            startAngle = -90f,
+            sweepAngle = sweepDeg,
+            useCenter = false,
+            topLeft = Offset(cx - r, cy - r),
+            size = Size(r * 2f, r * 2f),
+            style = Stroke(width = strokePx, cap = StrokeCap.Round),
+            alpha = 0.96f * clampedIntensity,
+        )
+
+        // Titik cahaya mengalir dari pangkal (-90°) menuju ujung busur
+        if (!isFull) {
+            val flowAngleDeg = -90f + (sweepDeg * phase)
+            val flowRad = flowAngleDeg * (PI / 180.0)
+            val fx = cx + (r * cos(flowRad)).toFloat()
+            val fy = cy + (r * sin(flowRad)).toFloat()
+            drawCircle(
+                color = secondary.copy(alpha = 0.42f * clampedIntensity),
+                radius = strokePx * 1.1f,
+                center = Offset(fx, fy),
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.92f * clampedIntensity),
+                radius = (strokePx * 0.52f).coerceAtLeast(1.4.dp.toPx()),
+                center = Offset(fx, fy),
+            )
+
+            // Titik cahaya berdenyut lembut di ujung busur pengisian
+            val tipDeg = -90f + sweepDeg
+            val tipRad = tipDeg * (PI / 180.0)
+            val tx = cx + (r * cos(tipRad)).toFloat()
+            val ty = cy + (r * sin(tipRad)).toFloat()
+            val pulse = 0.72f + 0.28f * sin(phase * 2.0 * PI).toFloat()
+            drawCircle(
+                color = primary.copy(alpha = 0.50f * pulse * clampedIntensity),
+                radius = strokePx * 1.35f * pulse,
+                center = Offset(tx, ty),
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.96f * clampedIntensity),
+                radius = (strokePx * 0.6f).coerceAtLeast(1.6.dp.toPx()),
+                center = Offset(tx, ty),
+            )
+        } else {
+            // Efek berkilau saat baterai penuh (99–100%)
+            val sparkles = 6
+            for (i in 0 until sparkles) {
+                val angle = (phase * 360f + i * (360f / sparkles)) * (PI / 180.0)
+                val twinkle = (sin(phase * 2.0 * PI * 2.0 + i * 1.7).toFloat() * 0.5f + 0.5f)
+                val dist = r + (if (i % 2 == 0) 0f else 1.8.dp.toPx())
+                val sx = cx + (dist * cos(angle)).toFloat()
+                val sy = cy + (dist * sin(angle)).toFloat()
+                drawCircle(
+                    color = secondary.copy(alpha = 0.45f * twinkle * clampedIntensity),
+                    radius = (2.8f * twinkle + 0.8f).dp.toPx(),
+                    center = Offset(sx, sy),
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.95f * twinkle * clampedIntensity),
+                    radius = (1.3f * twinkle + 0.4f).dp.toPx(),
+                    center = Offset(sx, sy),
+                )
+            }
+        }
+
+        // Lubang kamera tetap bersih & hitam pekat
+        val lensR = (minOf(w, h) / 2f) - 0.8.dp.toPx()
+        if (lensR > 1f) {
+            drawCircle(color = IslandPureBlack, radius = lensR, center = Offset(cx, cy))
+        }
+    }
+}
+
+/**
+ * Ekualiser melingkar modern & simpel di sekitar kamera:
+ * - Batang tipis membulat (StrokeCap.Round).
+ * - Gradasi halus diambil dari warna cover album.
+ * - Gerak mulus saat memutar, diam tenang saat pause.
+ * - Mendukung outerOffsetDp agar saat cas + musik bersama, cincin baterai di dalam & ekualiser di luar.
+ */
+@Composable
+fun CircularEqualizerCanvas(
+    albumColor: Color,
+    isPlaying: Boolean,
+    isScreenOn: Boolean,
+    intensity: Float,
+    speed: Float,
+    padDp: Dp,
+    cameraWidthDp: Dp,
+    cameraHeightDp: Dp,
+    outerOffsetDp: Dp = 0.dp,
+    audioBeatLevel: Float = 0f,
+    powerSaver: Boolean = false,
+    drawInnerCutout: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
+    if (!isScreenOn) return
+
+    val durationMs = (2000f / speed.coerceIn(0.5f, 2.0f)).toInt().coerceIn(900, 4200)
+    val phase = if (isPlaying) {
+        rememberInfiniteTransition(label = "circEqLoop").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = durationMs, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "circEqPhase",
+        ).value
+    } else {
+        0f
+    }
+
+    val clampedIntensity = intensity.coerceIn(0.2f, 1f) * if (powerSaver) 0.78f else 1f
+    val beat = if (isPlaying) audioBeatLevel.coerceIn(0f, 1f) else 0f
+    // Warna kedua diambil lebih cerah / sedikit bergeser dari cover album agar gradasi modern
+    val secondary = Color(
+        red = (albumColor.red * 0.65f + 0.35f).coerceIn(0f, 1f),
+        green = (albumColor.green * 0.72f + 0.28f).coerceIn(0f, 1f),
+        blue = (albumColor.blue * 0.62f + 0.38f).coerceIn(0f, 1f),
+        alpha = 1f,
+    )
+
+    Canvas(modifier = modifier.fillMaxSize()) {
+        val padPx = padDp.toPx()
+        val w = cameraWidthDp.toPx()
+        val h = cameraHeightDp.toPx()
+        val cx = padPx + w / 2f
+        val cy = padPx + h / 2f
+        val baseR = (minOf(w, h) / 2f) + 2.5.dp.toPx() + outerOffsetDp.toPx()
+        val barCount = if (powerSaver) 16 else 24
+        val barStroke = 1.9.dp.toPx()
+        val rad = phase * 2.0 * PI
+
+        for (i in 0 until barCount) {
+            val angle = i * (2.0 * PI / barCount) - (PI / 2.0)
+            val amp = if (isPlaying) {
+                val wave1 = abs(sin(rad * 1.0 + i * 0.62)).toFloat()
+                val wave2 = abs(cos(rad * 2.0 - i * 0.45)).toFloat()
+                val sim = (wave1 * 0.6f + wave2 * 0.4f).coerceIn(0.08f, 1f)
+                if (beat > 0.04f) (beat * 0.72f + sim * 0.28f).coerceIn(0.1f, 1f) else sim
+            } else {
+                // Diam tenang saat dijeda
+                0.14f
+            }
+
+            val barLen = if (isPlaying) {
+                (2.2f + amp * 5.8f).dp.toPx()
+            } else {
+                2.2.dp.toPx()
+            }
+            val startX = cx + (baseR * cos(angle)).toFloat()
+            val startY = cy + (baseR * sin(angle)).toFloat()
+            val endX = cx + ((baseR + barLen) * cos(angle)).toFloat()
+            val endY = cy + ((baseR + barLen) * sin(angle)).toFloat()
+
+            val blend = (sin(i * 0.52 + rad * 0.5).toFloat() * 0.5f + 0.5f)
+            val tipColor = Color(
+                red = albumColor.red + (secondary.red - albumColor.red) * blend,
+                green = albumColor.green + (secondary.green - albumColor.green) * blend,
+                blue = albumColor.blue + (secondary.blue - albumColor.blue) * blend,
+                alpha = (if (isPlaying) 0.70f + 0.30f * amp else 0.48f) * clampedIntensity,
+            )
+
+            drawLine(
+                brush = Brush.linearGradient(
+                    colors = listOf(albumColor.copy(alpha = (if (isPlaying) 0.78f else 0.42f) * clampedIntensity), tipColor),
+                    start = Offset(startX, startY),
+                    end = Offset(endX, endY),
+                ),
+                start = Offset(startX, startY),
+                end = Offset(endX, endY),
+                strokeWidth = barStroke,
+                cap = StrokeCap.Round,
+            )
+        }
+
+        if (drawInnerCutout) {
+            val lensR = (minOf(w, h) / 2f) - 0.8.dp.toPx()
+            if (lensR > 1f) {
+                drawCircle(color = IslandPureBlack, radius = lensR, center = Offset(cx, cy))
+            }
+        }
+    }
+}
+

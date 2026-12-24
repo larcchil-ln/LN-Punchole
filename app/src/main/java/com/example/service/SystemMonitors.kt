@@ -357,8 +357,8 @@ class MediaMonitor(
         val smallArt = BitmapUtils.scaleDown(rawArt, 144)
         val dominantColor = ColorExtractor.extractVibrantArgb(smallArt)
 
-        val basePos = state?.position?.coerceAtLeast(0L) ?: 0L
-        val lastUpdate = state?.lastPositionUpdateTime ?: 0L
+        val basePos = state.position.coerceAtLeast(0L)
+        val lastUpdate = state.lastPositionUpdateTime
         val computedPos = if (isPlaying && lastUpdate > 0L) {
             val delta = (SystemClock.elapsedRealtime() - lastUpdate).coerceAtLeast(0L)
             (basePos + delta).let { if (duration > 0L) it.coerceAtMost(duration) else it }

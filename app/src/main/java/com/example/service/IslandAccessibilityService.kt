@@ -15,6 +15,7 @@ import android.os.VibratorManager
 import android.view.Gravity
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.view.inputmethod.InputMethodManager
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
@@ -200,14 +201,16 @@ class IslandAccessibilityService : AccessibilityService() {
                 val settings by app.settingsRepository.settings.collectAsStateWithLifecycle()
                 val overlayState by app.eventBus.state.collectAsStateWithLifecycle()
 
-                // Kelola Visualizer API: hanya jalan saat musik play, layar hidup, non-hemat, dan user mengaktifkan
+                // Kelola Visualizer API: jalan saat musik play (baik fokus utama maupun bersamaan dengan cas), layar hidup, non-hemat
                 LaunchedEffect(
                     overlayState.isScreenOn,
+                    overlayState.activeMedia,
                     overlayState.activeItem,
                     settings.audioReactiveEnabled,
                     settings.powerSaverMode,
                 ) {
-                    val mediaPlaying = (overlayState.activeItem as? IslandItem.MediaItem)?.isPlaying == true
+                    val mediaPlaying = overlayState.activeMedia?.isPlaying == true ||
+                        (overlayState.activeItem as? IslandItem.MediaItem)?.isPlaying == true
                     val shouldRunAudio = overlayState.isScreenOn &&
                         mediaPlaying &&
                         settings.audioReactiveEnabled &&
@@ -223,6 +226,17 @@ class IslandAccessibilityService : AccessibilityService() {
                 LaunchedEffect(overlayState.hapticNonce) {
                     if (overlayState.hapticNonce > 0L) {
                         performHapticPattern(overlayState.lastHapticPattern)
+                    }
+                }
+
+                // Kartu kecil persen baterai muncul beberapa detik saat charger dicolok atau bulatan di-tap
+                LaunchedEffect(overlayState.batteryPopupNonce, overlayState.isScreenOn) {
+                    if (overlayState.batteryPopupNonce > 0L && overlayState.isScreenOn) {
+                        delay(3200L)
+                        val cur = app.eventBus.state.value
+                        if (cur.activeItem is IslandItem.BatteryItem && !cur.isReplyModeOpen) {
+                            app.eventBus.clearTransientBattery()
+                        }
                     }
                 }
 
@@ -242,17 +256,19 @@ class IslandAccessibilityService : AccessibilityService() {
                     }
                 }
 
-                // Auto-dismiss / ciutkan setelah durasi tampil habis
+                // Auto-dismiss / ciutkan setelah durasi tampil habis (TIDAK menutup saat mengetik balasan)
                 LaunchedEffect(
                     overlayState.activeItem?.id,
                     overlayState.sizeMode,
                     overlayState.isReplyInputFocused,
+                    overlayState.isReplyModeOpen,
                     settings.displayDurationSec,
                     overlayState.isScreenOn,
                 ) {
                     if (!overlayState.isScreenOn) return@LaunchedEffect
-                    overlayState.activeItem ?: return@LaunchedEffect
-                    if (overlayState.isReplyInputFocused) return@LaunchedEffect
+                    val item = overlayState.activeItem ?: return@LaunchedEffect
+                    if (overlayState.isReplyInputFocused || overlayState.isReplyModeOpen) return@LaunchedEffect
+                    if (item is IslandItem.BatteryItem && item.isCharging) return@LaunchedEffect // dikelola batteryPopupNonce
                     if (overlayState.sizeMode == IslandSizeMode.COMPACT ||
                         overlayState.sizeMode == IslandSizeMode.EXPANDED
                     ) {
@@ -277,15 +293,19 @@ class IslandAccessibilityService : AccessibilityService() {
                             isPreview = false,
                             onTap = {
                                 performHapticIfEnabled()
-                                val next = when (overlayState.sizeMode) {
-                                    IslandSizeMode.IDLE -> {
-                                        if (overlayState.activeItem != null) IslandSizeMode.EXPANDED
-                                        else IslandSizeMode.IDLE
+                                if (overlayState.sizeMode == IslandSizeMode.IDLE && overlayState.isCharging) {
+                                    app.eventBus.showBatteryPopupBriefly()
+                                } else {
+                                    val next = when (overlayState.sizeMode) {
+                                        IslandSizeMode.IDLE -> {
+                                            if (overlayState.activeItem != null) IslandSizeMode.EXPANDED
+                                            else IslandSizeMode.IDLE
+                                        }
+                                        IslandSizeMode.COMPACT -> IslandSizeMode.EXPANDED
+                                        IslandSizeMode.EXPANDED -> IslandSizeMode.COMPACT
                                     }
-                                    IslandSizeMode.COMPACT -> IslandSizeMode.EXPANDED
-                                    IslandSizeMode.EXPANDED -> IslandSizeMode.COMPACT
+                                    app.eventBus.setSizeMode(next)
                                 }
-                                app.eventBus.setSizeMode(next)
                             },
                             onLongPress = {
                                 performHapticIfEnabled()
@@ -305,15 +325,20 @@ class IslandAccessibilityService : AccessibilityService() {
                             },
                             onSendReply = { item, action, text ->
                                 val ok = app.eventBus.actionBridge?.onSendInlineReply(item, action, text) ?: false
-                                app.eventBus.setReplyInputFocused(false)
                                 if (ok) {
                                     performHapticIfEnabled()
-                                    app.eventBus.dismissCurrent(fromTimeout = false)
                                 }
                                 ok
                             },
                             onReplyFocusChange = { focused ->
                                 app.eventBus.setReplyInputFocused(focused)
+                            },
+                            onReplyModeChange = { open ->
+                                app.eventBus.setReplyModeOpen(open)
+                            },
+                            onReplyComplete = {
+                                app.eventBus.setReplyModeOpen(false)
+                                app.eventBus.dismissCurrent(fromTimeout = false)
                             },
                             onMediaPlayPause = {
                                 performHapticIfEnabled()
@@ -374,9 +399,26 @@ class IslandAccessibilityService : AccessibilityService() {
         } else {
             BASE_WINDOW_FLAGS
         }
+        params.softInputMode = if (focusable) {
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+        } else {
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+        }
         try {
             windowManager?.updateViewLayout(view, params)
-            if (focusable) view.requestFocus()
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+            if (focusable) {
+                view.requestFocus()
+                view.postDelayed({
+                    try {
+                        imm?.showSoftInput(view.findFocus() ?: view, InputMethodManager.SHOW_IMPLICIT)
+                    } catch (_: Throwable) {
+                    }
+                }, 120L)
+            } else {
+                imm?.hideSoftInputFromWindow(view.windowToken, 0)
+            }
         } catch (_: Throwable) {
         }
     }

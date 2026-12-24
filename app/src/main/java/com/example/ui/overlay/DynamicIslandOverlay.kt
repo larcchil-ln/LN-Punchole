@@ -65,6 +65,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -99,10 +100,10 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Ruang transparan di sekitar kapsul/bulatan agar efek partikel, gelombang,
- * titik Orbit, dan tetesan Liquid Drop tidak terpotong batas jendela overlay.
+ * Ruang transparan di sekitar kapsul/bulatan agar efek partikel, cincin cas,
+ * ekualiser melingkar luar, titik Orbit, dan tetesan Liquid Drop tidak terpotong batas jendela overlay.
  */
-val ISLAND_GLOW_PAD_DP: Dp = 14.dp
+val ISLAND_GLOW_PAD_DP: Dp = 20.dp
 
 /**
  * Resolusi gaya, warna utama & warna kedua berdasarkan:
@@ -161,7 +162,11 @@ fun resolveEffectVisual(
                 ResolvedEffectVisual(RingAnimationStyle.HEARTBEAT, StatusDanger, Color(0xFFFF99AC))
             } else {
                 val style = settings.chargingAnimStyle
-                ResolvedEffectVisual(style, StatusActive, style.defaultSecondary)
+                ResolvedEffectVisual(
+                    style,
+                    chargingColorForLevel(item.level),
+                    chargingSecondaryColorForLevel(item.level),
+                )
             }
         }
         is IslandItem.TorchItem -> ResolvedEffectVisual(RingAnimationStyle.SUN, AccentAmber, Color(0xFFFFE57F))
@@ -172,6 +177,7 @@ fun resolveEffectVisual(
 
 /**
  * Evaluasi Mode Hidup animasi agar ringan dan hemat baterai.
+ * Khusus CAS: selama dicas, animasi SELALU AKTIF apa pun mode hidupnya (berhenti saat layar mati).
  */
 fun isRingAnimationAllowed(
     settings: IslandSettings,
@@ -179,7 +185,9 @@ fun isRingAnimationAllowed(
     isBurstActive: Boolean,
     isPreview: Boolean,
 ): Boolean {
-    if (!state.isScreenOn || !settings.cameraGlowEnabled) return false
+    if (!state.isScreenOn) return false
+    if (state.isCharging) return true
+    if (!settings.cameraGlowEnabled) return false
     if (isPreview) return true
     val item = state.activeItem
     return when (settings.liveMode) {
@@ -189,7 +197,7 @@ fun isRingAnimationAllowed(
             is IslandItem.CallItem -> true
             is IslandItem.NotificationItem -> isBurstActive
             is IslandItem.MediaItem -> settings.liveMusicInNotifMode && item.isPlaying
-            is IslandItem.BatteryItem -> if (item.isLowWarning) true else settings.liveChargingInNotifMode
+            is IslandItem.BatteryItem -> if (item.isLowWarning) true else item.isCharging || settings.liveChargingInNotifMode
             is IslandItem.TimerItem -> settings.liveTimerInNotifMode && item.isRunning
             is IslandItem.TorchItem -> isBurstActive
             null -> isBurstActive
@@ -216,6 +224,8 @@ fun DynamicIslandOverlay(
     onTriggerAction: (IslandItem, IslandAction) -> Unit = { _, _ -> },
     onSendReply: (IslandItem, IslandAction, String) -> Boolean = { _, _, _ -> false },
     onReplyFocusChange: (Boolean) -> Unit = {},
+    onReplyModeChange: (Boolean) -> Unit = {},
+    onReplyComplete: () -> Unit = {},
     onMediaPlayPause: () -> Unit = {},
     onMediaNext: () -> Unit = {},
     onMediaPrev: () -> Unit = {},
@@ -294,11 +304,15 @@ fun DynamicIslandOverlay(
             when (state.activeItem) {
                 is IslandItem.NotificationItem -> {
                     val hasReply = state.activeItem.actions.any { it.supportsInlineReply }
-                    if (hasReply) 172.dp else 132.dp
+                    when {
+                        hasReply && state.isReplyModeOpen -> 188.dp
+                        hasReply -> 164.dp
+                        else -> 150.dp
+                    }
                 }
                 is IslandItem.CallItem -> 132.dp
                 is IslandItem.MediaItem -> 150.dp
-                is IslandItem.BatteryItem -> 106.dp
+                is IslandItem.BatteryItem -> 104.dp
                 is IslandItem.TorchItem -> 96.dp
                 is IslandItem.TimerItem -> 124.dp
                 null -> idleH.dp
@@ -323,13 +337,19 @@ fun DynamicIslandOverlay(
     val animatedRadius by animateDpAsState(targetValue = targetRadius, animationSpec = dpSpring, label = "islandR")
     val animatedCardTop by animateDpAsState(targetValue = cardTopOffsetTarget, animationSpec = dpSpring, label = "islandDrop")
 
-    // Isi kartu muncul bertahap (staggered fade & slight slide) saat morphing ke EXPANDED
+    // Isi kartu muncul bertahap (staggered fade, scale & spring) saat morphing dari bulatan
     val contentReveal = remember { Animatable(0f) }
+    val cardScale = remember { Animatable(1f) }
     LaunchedEffect(effectiveMode, state.activeItem?.id) {
         if (effectiveMode == IslandSizeMode.EXPANDED) {
             contentReveal.snapTo(0f)
-            contentReveal.animateTo(1f, animationSpec = tween(durationMillis = 320, delayMillis = 90))
+            cardScale.snapTo(0.84f)
+            launch {
+                cardScale.animateTo(1f, spring(dampingRatio = 0.68f, stiffness = stiffnessValue))
+            }
+            contentReveal.animateTo(1f, animationSpec = tween(durationMillis = 300, delayMillis = 70))
         } else {
+            cardScale.snapTo(1f)
             contentReveal.snapTo(1f)
         }
     }
@@ -355,7 +375,11 @@ fun DynamicIslandOverlay(
     }
 
     val islandBgColor = IslandPureBlack.copy(alpha = theme.islandBgAlpha)
-    val hasAmbientVisual = state.activeItem != null || ringAnimActive || (settings.orbitEnabled && state.queue.isNotEmpty())
+    val hasAmbientVisual = state.activeItem != null ||
+        state.isCharging ||
+        state.activeMedia != null ||
+        ringAnimActive ||
+        (settings.orbitEnabled && state.queue.isNotEmpty())
     if (effectiveMode == IslandSizeMode.IDLE && !settings.showIdleCutout && !hasAmbientVisual && !isPreview) {
         Box(modifier = Modifier.size(1.dp))
         return
@@ -377,10 +401,16 @@ fun DynamicIslandOverlay(
         effectiveMode != IslandSizeMode.IDLE
 
     // Ukuran jendela persis mengikuti bentuk aktif (+ ruang halo) agar sentuhan di luar tembus
-    val activeBoxW = if (effectiveMode == IslandSizeMode.EXPANDED) animatedWidth else animatedWidth
+    val activeBoxW = animatedWidth
     val activeBoxH = animatedCardTop + animatedHeight
     val outerWidth = activeBoxW + ISLAND_GLOW_PAD_DP * 2
     val outerHeight = activeBoxH + ISLAND_GLOW_PAD_DP + if (settings.liquidDropEnabled && !settings.powerSaverMode) 22.dp else ISLAND_GLOW_PAD_DP
+
+    val showChargingRing = state.isCharging && state.isScreenOn && state.batteryLevel >= 0
+    val mediaForEq = state.activeMedia ?: (state.activeItem as? IslandItem.MediaItem)
+    val showCircularEq = mediaForEq != null && state.isScreenOn &&
+        (showChargingRing || settings.cameraGlowEnabled || isPreview) &&
+        (state.activeItem == null || state.activeItem is IslandItem.MediaItem || state.activeItem is IslandItem.BatteryItem || isPreview)
 
     Box(
         modifier = Modifier
@@ -398,53 +428,105 @@ fun DynamicIslandOverlay(
             anchorY = ISLAND_GLOW_PAD_DP + activeBoxH,
         )
 
-        // 2. Cincin animasi 13 gaya Compose Canvas (di sekitar kamera untuk Bulatan, di sekitar pil untuk Pil)
+        // 2. Cincin kamera:
+        //    - Saat dicas + musik bersama: cincin baterai di DALAM, ekualiser melingkar di LUAR.
+        //    - Saat dicas saja: cincin baterai selalu aktif (warna dinamis + titik cahaya + kilau saat penuh).
+        //    - Saat musik saja: ekualiser melingkar modern (diam tenang saat pause).
+        //    - Saat notifikasi/telepon/timer: gunakan 13 gaya Compose Canvas.
         val useCircleRing = isCircleMode || effectiveMode == IslandSizeMode.IDLE
-        if (effectiveMode != IslandSizeMode.EXPANDED) {
-            RingEffectCanvas(
-                style = visual.style,
-                primaryColor = visual.primary,
-                secondaryColor = visual.secondary,
-                isActive = ringAnimActive,
+        val showEventRing = when (state.activeItem) {
+            is IslandItem.NotificationItem,
+            is IslandItem.CallItem,
+            is IslandItem.TimerItem,
+            is IslandItem.TorchItem,
+            -> true
+            is IslandItem.BatteryItem -> state.activeItem.isLowWarning
+            else -> !showChargingRing && !showCircularEq
+        }
+
+        if (showEventRing) {
+            if (effectiveMode != IslandSizeMode.EXPANDED) {
+                RingEffectCanvas(
+                    style = visual.style,
+                    primaryColor = visual.primary,
+                    secondaryColor = visual.secondary,
+                    isActive = ringAnimActive,
+                    isScreenOn = state.isScreenOn,
+                    isCircleMode = useCircleRing,
+                    speed = settings.effectSpeed,
+                    intensity = settings.glowIntensity,
+                    effectSize = settings.effectSize,
+                    strokeWidthDp = if (isCircleMode) settings.circleStrokeWidthDp.dp else 2.4.dp,
+                    padDp = ISLAND_GLOW_PAD_DP,
+                    shapeWidthDp = if (useCircleRing) idleW.dp else animatedWidth,
+                    shapeHeightDp = if (useCircleRing) idleH.dp else animatedHeight,
+                    shapeRadiusDp = animatedRadius,
+                    audioBeatLevel = state.audioBeatLevel,
+                    powerSaver = settings.powerSaverMode,
+                )
+            } else {
+                RingEffectCanvas(
+                    style = visual.style,
+                    primaryColor = visual.primary,
+                    secondaryColor = visual.secondary,
+                    isActive = ringAnimActive,
+                    isScreenOn = state.isScreenOn,
+                    isCircleMode = true,
+                    speed = settings.effectSpeed,
+                    intensity = settings.glowIntensity * 0.85f,
+                    effectSize = settings.effectSize * 0.85f,
+                    strokeWidthDp = settings.circleStrokeWidthDp.dp,
+                    padDp = ISLAND_GLOW_PAD_DP,
+                    shapeWidthDp = idleW.dp,
+                    shapeHeightDp = idleH.dp,
+                    shapeRadiusDp = (idleW / 2f).dp,
+                    audioBeatLevel = state.audioBeatLevel,
+                    powerSaver = settings.powerSaverMode,
+                )
+            }
+        }
+
+        if (showChargingRing) {
+            ChargingRingCanvas(
+                batteryLevel = state.batteryLevel,
                 isScreenOn = state.isScreenOn,
-                isCircleMode = useCircleRing,
-                speed = settings.effectSpeed,
-                intensity = settings.glowIntensity,
-                effectSize = settings.effectSize,
-                strokeWidthDp = if (isCircleMode) settings.circleStrokeWidthDp.dp else 2.4.dp,
-                padDp = ISLAND_GLOW_PAD_DP,
-                shapeWidthDp = if (useCircleRing) idleW.dp else animatedWidth,
-                shapeHeightDp = if (useCircleRing) idleH.dp else animatedHeight,
-                shapeRadiusDp = animatedRadius,
-                audioBeatLevel = state.audioBeatLevel,
-                powerSaver = settings.powerSaverMode,
-            )
-        } else {
-            // Saat kartu penuh terbuka, cincin kecil tetap hidup lembut di lubang kamera
-            RingEffectCanvas(
-                style = visual.style,
-                primaryColor = visual.primary,
-                secondaryColor = visual.secondary,
-                isActive = ringAnimActive,
-                isScreenOn = state.isScreenOn,
-                isCircleMode = true,
-                speed = settings.effectSpeed,
-                intensity = settings.glowIntensity * 0.85f,
-                effectSize = settings.effectSize * 0.85f,
+                intensity = settings.glowIntensity.coerceAtLeast(0.75f),
                 strokeWidthDp = settings.circleStrokeWidthDp.dp,
                 padDp = ISLAND_GLOW_PAD_DP,
-                shapeWidthDp = idleW.dp,
-                shapeHeightDp = idleH.dp,
-                shapeRadiusDp = (idleW / 2f).dp,
-                audioBeatLevel = state.audioBeatLevel,
-                powerSaver = settings.powerSaverMode,
+                cameraWidthDp = idleW.dp,
+                cameraHeightDp = idleH.dp,
             )
         }
 
-        // 3. Kapsul / kartu utama yang dapat disentuh (morphing dari kamera ke bawah status bar)
+        if (showCircularEq && mediaForEq != null) {
+            val albumColor = mediaForEq.dominantColorArgb?.let { Color(it) } ?: theme.primary
+            CircularEqualizerCanvas(
+                albumColor = albumColor,
+                isPlaying = mediaForEq.isPlaying,
+                isScreenOn = state.isScreenOn,
+                intensity = settings.glowIntensity.coerceAtLeast(0.7f),
+                speed = settings.effectSpeed,
+                padDp = ISLAND_GLOW_PAD_DP,
+                cameraWidthDp = idleW.dp,
+                cameraHeightDp = idleH.dp,
+                outerOffsetDp = if (showChargingRing) (settings.circleStrokeWidthDp + 2.8f).dp else 0.dp,
+                audioBeatLevel = state.audioBeatLevel,
+                powerSaver = settings.powerSaverMode,
+                drawInnerCutout = !showChargingRing,
+            )
+        }
+
+        // 3. Kapsul / kartu utama yang dapat disentuh (morphing spring + scale + fade dari kamera ke bawah status bar)
         Box(
             modifier = Modifier
                 .padding(start = ISLAND_GLOW_PAD_DP, top = ISLAND_GLOW_PAD_DP + animatedCardTop)
+                .graphicsLayer {
+                    if (effectiveMode == IslandSizeMode.EXPANDED) {
+                        scaleX = cardScale.value
+                        scaleY = cardScale.value
+                        transformOrigin = TransformOrigin(0.08f, 0f)
+                    }
+                }
                 .semantics {
                     contentDescription = when (effectiveMode) {
                         IslandSizeMode.IDLE -> if (isCircleMode) "LN Island bulatan kamera" else "LN Island pil diam"
@@ -569,6 +651,8 @@ fun DynamicIslandOverlay(
                                     onTriggerAction = onTriggerAction,
                                     onSendReply = onSendReply,
                                     onReplyFocusChange = onReplyFocusChange,
+                                    onReplyModeChange = onReplyModeChange,
+                                    onReplyComplete = onReplyComplete,
                                     onMediaPlayPause = onMediaPlayPause,
                                     onMediaNext = onMediaNext,
                                     onMediaPrev = onMediaPrev,

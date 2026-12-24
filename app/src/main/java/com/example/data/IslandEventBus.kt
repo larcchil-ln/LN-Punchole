@@ -49,6 +49,8 @@ class IslandEventBus(private val settingsRepo: SettingsRepository) {
     private var lastLowBatteryWarnedLevel: Int = -1
     private var dismissedBatteryDuringCharge: Boolean = false
     private var lastMediaTrackKey: String? = null
+    private var latestBatteryLevel: Int = -1
+    private var latestIsCharging: Boolean = false
 
     @Volatile
     var actionBridge: IslandActionBridge? = null
@@ -96,6 +98,7 @@ class IslandEventBus(private val settingsRepo: SettingsRepository) {
                 isFullscreenOrLandscape = hidden,
                 sizeMode = if (hidden) IslandSizeMode.IDLE else it.sizeMode,
                 isReplyInputFocused = if (hidden) false else it.isReplyInputFocused,
+                isReplyModeOpen = if (hidden) false else it.isReplyModeOpen,
             )
         }
         if (hidden) onFocusRequestChanged?.invoke(false)
@@ -109,13 +112,24 @@ class IslandEventBus(private val settingsRepo: SettingsRepository) {
             it.copy(
                 sizeMode = if (it.activeItem == null) IslandSizeMode.IDLE else mode,
                 isReplyInputFocused = if (mode != IslandSizeMode.EXPANDED) false else it.isReplyInputFocused,
+                isReplyModeOpen = if (mode != IslandSizeMode.EXPANDED) false else it.isReplyModeOpen,
             )
         }
     }
 
     fun setReplyInputFocused(focused: Boolean) {
         _state.update { it.copy(isReplyInputFocused = focused) }
-        onFocusRequestChanged?.invoke(focused)
+        onFocusRequestChanged?.invoke(focused || _state.value.isReplyModeOpen)
+    }
+
+    fun setReplyModeOpen(open: Boolean) {
+        _state.update {
+            it.copy(
+                isReplyModeOpen = open,
+                isReplyInputFocused = if (!open) false else it.isReplyInputFocused,
+            )
+        }
+        onFocusRequestChanged?.invoke(open)
     }
 
     fun postNotification(item: IslandItem.NotificationItem, forceShow: Boolean = false) {
@@ -201,7 +215,7 @@ class IslandEventBus(private val settingsRepo: SettingsRepository) {
         val wasPlaying = currentMedia?.isPlaying == true
         currentMedia = media
         val shouldBump = media != null && ((media.isPlaying && !wasPlaying) || trackChanged)
-        if (trackChanged && media?.isPlaying == true) {
+        if (trackChanged && media.isPlaying) {
             val burstMs = (settings.effectDurationSec * 1000f).toLong().coerceIn(2000L, 12000L)
             _state.update {
                 it.copy(
@@ -228,33 +242,78 @@ class IslandEventBus(private val settingsRepo: SettingsRepository) {
 
     fun updateBattery(level: Int, isCharging: Boolean, forceTransient: Boolean = false) {
         val settings = settingsRepo.settings.value
+        val wasCharging = latestIsCharging
+        latestBatteryLevel = level.coerceIn(0, 100)
+        latestIsCharging = isCharging
+
+        // Selalu cerminkan status cas & persen ke OverlayState agar cincin cas SELALU AKTIF
+        _state.update {
+            it.copy(
+                batteryLevel = latestBatteryLevel,
+                isCharging = latestIsCharging,
+            )
+        }
+
         if (!settings.featureBattery && !forceTransient) return
 
         val threshold = settings.lowBatteryThreshold
-        val isLow = !isCharging && level <= threshold && settings.featureLowBatteryWarning
+        val isLow = !isCharging && latestBatteryLevel <= threshold && settings.featureLowBatteryWarning
 
         if (!isCharging) {
             dismissedBatteryDuringCharge = false
         }
-        if (level > threshold + 2) {
+        if (latestBatteryLevel > threshold + 2) {
             lastLowBatteryWarnedLevel = -1
         }
 
-        val shouldNotifyLow = isLow && (lastLowBatteryWarnedLevel == -1 || level < lastLowBatteryWarnedLevel - 4)
-        val shouldShow = forceTransient || (isCharging && !dismissedBatteryDuringCharge) || shouldNotifyLow
+        val justPluggedIn = isCharging && !wasCharging
+        val shouldNotifyLow = isLow && (lastLowBatteryWarnedLevel == -1 || latestBatteryLevel < lastLowBatteryWarnedLevel - 4)
+        val shouldPopupCharging = forceTransient || justPluggedIn
 
-        if (shouldNotifyLow) lastLowBatteryWarnedLevel = level
+        if (shouldNotifyLow) lastLowBatteryWarnedLevel = latestBatteryLevel
 
-        if (shouldShow) {
+        if (shouldPopupCharging || shouldNotifyLow) {
             transientBattery = IslandItem.BatteryItem(
-                level = level,
+                level = latestBatteryLevel,
                 isCharging = isCharging,
                 isLowWarning = isLow,
             )
+            if (shouldPopupCharging && isCharging) {
+                _state.update { it.copy(batteryPopupNonce = it.batteryPopupNonce + 1L) }
+            }
             recomputeActive(autoExpandToCompact = true)
+            if (shouldPopupCharging && isCharging) {
+                _state.update {
+                    it.copy(sizeMode = if (it.isFullscreenOrLandscape) IslandSizeMode.IDLE else IslandSizeMode.EXPANDED)
+                }
+            }
+        } else if (isCharging && transientBattery?.isCharging == true) {
+            // Perbarui level secara langsung jika kartu baterai sedang tampil
+            transientBattery = transientBattery?.copy(level = latestBatteryLevel, isLowWarning = false)
+            recomputeActive(autoExpandToCompact = false)
         } else if (!isCharging && transientBattery?.isCharging == true) {
             transientBattery = null
             recomputeActive(autoExpandToCompact = false)
+        }
+    }
+
+    /**
+     * Menampilkan kartu kecil persen baterai selama beberapa detik saat bulatan di-tap ketika dicas.
+     */
+    fun showBatteryPopupBriefly() {
+        val lvl = latestBatteryLevel.takeIf { it >= 0 } ?: return
+        if (!latestIsCharging) return
+        transientBattery = IslandItem.BatteryItem(
+            level = lvl,
+            isCharging = true,
+            isLowWarning = false,
+        )
+        _state.update {
+            it.copy(batteryPopupNonce = it.batteryPopupNonce + 1L)
+        }
+        recomputeActive(autoExpandToCompact = true)
+        _state.update {
+            it.copy(sizeMode = if (it.isFullscreenOrLandscape) IslandSizeMode.IDLE else IslandSizeMode.EXPANDED)
         }
     }
 
@@ -281,6 +340,9 @@ class IslandEventBus(private val settingsRepo: SettingsRepository) {
      * Dipanggil saat user menggeser ke atas (tutup) atau saat durasi tampil habis.
      */
     fun dismissCurrent(fromTimeout: Boolean = false) {
+        if (fromTimeout && (_state.value.isReplyInputFocused || _state.value.isReplyModeOpen)) {
+            return
+        }
         val active = _state.value.activeItem ?: return
         val settings = settingsRepo.settings.value
 
@@ -331,6 +393,7 @@ class IslandEventBus(private val settingsRepo: SettingsRepository) {
             }
         }
 
+        _state.update { it.copy(isReplyModeOpen = false, isReplyInputFocused = false) }
         onFocusRequestChanged?.invoke(false)
         recomputeActive(autoExpandToCompact = false)
     }
@@ -341,8 +404,22 @@ class IslandEventBus(private val settingsRepo: SettingsRepository) {
             is IslandItem.CallItem -> updateIncomingCall(item, forceShow = true)
             is IslandItem.MediaItem -> updateMedia(item, forceShow = true)
             is IslandItem.BatteryItem -> {
+                latestBatteryLevel = item.level.coerceIn(0, 100)
+                latestIsCharging = item.isCharging
                 transientBattery = item
+                _state.update {
+                    it.copy(
+                        batteryLevel = latestBatteryLevel,
+                        isCharging = latestIsCharging,
+                        batteryPopupNonce = if (item.isCharging) it.batteryPopupNonce + 1L else it.batteryPopupNonce,
+                    )
+                }
                 recomputeActive(autoExpandToCompact = true)
+                if (item.isCharging) {
+                    _state.update {
+                        it.copy(sizeMode = if (it.isFullscreenOrLandscape) IslandSizeMode.IDLE else IslandSizeMode.EXPANDED)
+                    }
+                }
             }
             is IslandItem.TorchItem -> {
                 currentTorchOn = item.isOn
@@ -374,10 +451,12 @@ class IslandEventBus(private val settingsRepo: SettingsRepository) {
             }
             prev.copy(
                 activeItem = best,
+                activeMedia = currentMedia,
                 queue = notificationQueue.toList(),
                 queueIndex = currentQueueIndex,
                 sizeMode = targetMode,
                 isReplyInputFocused = if (targetMode != IslandSizeMode.EXPANDED) false else prev.isReplyInputFocused,
+                isReplyModeOpen = if (targetMode != IslandSizeMode.EXPANDED) false else prev.isReplyModeOpen,
             )
         }
     }

@@ -330,6 +330,8 @@ fun GalaxyM11LivePreview(
                 listOf(sampleItem, sampleItem.copy(id = "orbit_2"), sampleItem.copy(id = "orbit_3"))
             } else emptyList()
 
+            val batterySample = sampleItem as? IslandItem.BatteryItem
+            val mediaSample = sampleItem as? IslandItem.MediaItem
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -347,6 +349,9 @@ fun GalaxyM11LivePreview(
                         isServiceConnected = true,
                         isScreenOn = true,
                         liquidDropNonce = dropNonce,
+                        batteryLevel = batterySample?.level ?: -1,
+                        isCharging = batterySample?.isCharging == true,
+                        activeMedia = mediaSample,
                     ),
                     isPreview = true,
                     maxAvailableWidthDp = availWidthDp,

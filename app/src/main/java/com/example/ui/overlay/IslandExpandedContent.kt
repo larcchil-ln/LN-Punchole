@@ -1,13 +1,23 @@
 package com.example.ui.overlay
 
 import android.os.SystemClock
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,10 +37,13 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FlashlightOff
 import androidx.compose.material.icons.rounded.FlashlightOn
@@ -53,10 +66,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -71,6 +88,7 @@ import androidx.compose.ui.unit.sp
 import com.example.model.IslandAction
 import com.example.model.IslandItem
 import com.example.ui.theme.AccentAmber
+import com.example.ui.theme.IslandPureBlack
 import com.example.ui.theme.PlusJakartaSans
 import com.example.ui.theme.SpaceGrotesk
 import com.example.ui.theme.StatusActive
@@ -78,6 +96,7 @@ import com.example.ui.theme.StatusDanger
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun ExpandedIslandCard(
@@ -93,6 +112,8 @@ fun ExpandedIslandCard(
     onTriggerAction: (IslandItem, IslandAction) -> Unit,
     onSendReply: (IslandItem, IslandAction, String) -> Boolean,
     onReplyFocusChange: (Boolean) -> Unit,
+    onReplyModeChange: (Boolean) -> Unit = {},
+    onReplyComplete: () -> Unit = onDismiss,
     onMediaPlayPause: () -> Unit,
     onMediaNext: () -> Unit,
     onMediaPrev: () -> Unit,
@@ -117,6 +138,8 @@ fun ExpandedIslandCard(
                 onTriggerAction = onTriggerAction,
                 onSendReply = onSendReply,
                 onReplyFocusChange = onReplyFocusChange,
+                onReplyModeChange = onReplyModeChange,
+                onReplyComplete = onReplyComplete,
             )
 
             is IslandItem.CallItem -> ExpandedCallContent(
@@ -137,7 +160,7 @@ fun ExpandedIslandCard(
 
             is IslandItem.BatteryItem -> ExpandedBatteryContent(
                 item = item,
-                accent = if (item.isLowWarning) StatusDanger else StatusActive,
+                accent = if (item.isLowWarning) StatusDanger else chargingColorForLevel(item.level),
                 onDismiss = onDismiss,
             )
 
@@ -169,9 +192,32 @@ private fun ExpandedNotificationContent(
     onTriggerAction: (IslandItem, IslandAction) -> Unit,
     onSendReply: (IslandItem, IslandAction, String) -> Boolean,
     onReplyFocusChange: (Boolean) -> Unit,
+    onReplyModeChange: (Boolean) -> Unit,
+    onReplyComplete: () -> Unit,
 ) {
     val replyAction = item.actions.firstOrNull { it.supportsInlineReply }
     var replyText by remember(item.id) { mutableStateOf("") }
+    var isReplyOpen by remember(item.id) { mutableStateOf(false) }
+    var isSentSuccess by remember(item.id) { mutableStateOf(false) }
+    val focusRequester = remember(item.id) { FocusRequester() }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(isReplyOpen) {
+        onReplyModeChange(isReplyOpen)
+        if (isReplyOpen) {
+            delay(140L)
+            try {
+                focusRequester.requestFocus()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    val sendScale by animateFloatAsState(
+        targetValue = if (replyText.isNotBlank()) 1.0f else 0.86f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
+        label = "sendBtnScale",
+    )
 
     Column(
         modifier = Modifier.fillMaxSize(),
@@ -181,28 +227,46 @@ private fun ExpandedNotificationContent(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // Avatar pengirim chat (fallback ke ikon aplikasi) + badge ikon app kecil
+            val mainAvatar = item.senderAvatar ?: item.appIcon
             Box(
                 modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.16f))
+                    .size(40.dp)
                     .clickable(onClick = onOpenApp),
-                contentAlignment = Alignment.Center,
             ) {
-                if (item.appIcon != null) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = 0.16f))
+                        .border(1.dp, accent.copy(alpha = 0.35f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (mainAvatar != null) {
+                        Image(
+                            bitmap = mainAvatar.asImageBitmap(),
+                            contentDescription = item.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Notifications,
+                            contentDescription = item.appName,
+                            tint = accent,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+                if (item.senderAvatar != null && item.appIcon != null) {
                     Image(
                         bitmap = item.appIcon.asImageBitmap(),
                         contentDescription = item.appName,
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape),
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.Notifications,
-                        contentDescription = item.appName,
-                        tint = accent,
-                        modifier = Modifier.size(18.dp),
+                            .align(Alignment.BottomEnd)
+                            .size(15.dp)
+                            .clip(CircleShape)
+                            .border(1.dp, IslandPureBlack, CircleShape),
                     )
                 }
             }
@@ -226,7 +290,7 @@ private fun ExpandedNotificationContent(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (queueCount > 1) {
+            if (queueCount > 1 && !isReplyOpen) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
                         onClick = onPrevQueue,
@@ -259,7 +323,13 @@ private fun ExpandedNotificationContent(
                 }
             } else {
                 IconButton(
-                    onClick = onDismiss,
+                    onClick = {
+                        if (isReplyOpen) {
+                            onReplyModeChange(false)
+                            isReplyOpen = false
+                        }
+                        onDismiss()
+                    },
                     modifier = Modifier.testTag("island_dismiss_button"),
                 ) {
                     Icon(
@@ -273,98 +343,235 @@ private fun ExpandedNotificationContent(
         }
 
         if (item.text.isNotBlank()) {
-            Text(
-                text = item.text,
-                color = TextSecondary,
-                fontFamily = PlusJakartaSans,
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-
-        if (replyAction != null) {
-            Row(
+            // Gelembung pesan singkat bergaya chat
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(38.dp)
-                    .clip(RoundedCornerShape(19.dp))
-                    .background(Color(0xFF1A1F2B))
-                    .padding(start = 12.dp, end = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 14.dp, bottomEnd = 14.dp, bottomStart = 14.dp))
+                    .background(Color(0xFF141822))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
             ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    if (replyText.isEmpty()) {
+                Text(
+                    text = item.text,
+                    color = TextPrimary.copy(alpha = 0.88f),
+                    fontFamily = PlusJakartaSans,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        AnimatedContent(
+            targetState = when {
+                isSentSuccess -> 2
+                replyAction != null && isReplyOpen -> 1
+                else -> 0
+            },
+            transitionSpec = {
+                (fadeIn(tween(180)) + scaleIn(initialScale = 0.92f)) togetherWith
+                    (fadeOut(tween(120)) + scaleOut(targetScale = 0.94f))
+            },
+            label = "replyAreaState",
+        ) { stage ->
+            when (stage) {
+                2 -> {
+                    // Tanda terkirim beranimasi
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(StatusActive.copy(alpha = 0.18f))
+                            .border(1.dp, StatusActive.copy(alpha = 0.45f), RoundedCornerShape(20.dp)),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Balasan terkirim",
+                            tint = StatusActive,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Balas cepat...",
-                            color = TextSecondary.copy(alpha = 0.7f),
+                            text = "Terkirim",
+                            color = StatusActive,
+                            fontFamily = PlusJakartaSans,
+                            fontWeight = FontWeight.Bold,
                             fontSize = 12.sp,
                         )
                     }
-                    BasicTextField(
-                        value = replyText,
-                        onValueChange = { replyText = it },
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            color = TextPrimary,
-                            fontFamily = PlusJakartaSans,
-                            fontSize = 12.sp,
-                        ),
-                        cursorBrush = SolidColor(accent),
+                }
+                1 -> {
+                    // Kolom balas bergaya gelembung chat + tombol kirim beranimasi
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("island_reply_input")
-                            .onFocusChanged { onReplyFocusChange(it.isFocused) },
-                    )
-                }
-                IconButton(
-                    onClick = {
-                        if (replyText.isNotBlank()) {
-                            onSendReply(item, replyAction, replyText.trim())
-                            replyText = ""
-                        }
-                    },
-                    modifier = Modifier.testTag("island_reply_send"),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Send,
-                        contentDescription = "Kirim balasan",
-                        tint = if (replyText.isNotBlank()) accent else TextSecondary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-        } else if (item.actions.isNotEmpty()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                item.actions.take(2).forEach { act ->
-                    TextButton(
-                        onClick = { onTriggerAction(item, act) },
-                        colors = ButtonDefaults.textButtonColors(
-                            containerColor = Color(0xFF1C2230),
-                            contentColor = accent,
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        modifier = Modifier.height(34.dp),
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(21.dp))
+                            .background(Color(0xFF1A202E))
+                            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(21.dp))
+                            .padding(start = 14.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(act.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (replyText.isEmpty()) {
+                                Text(
+                                    text = "Ketik balasan...",
+                                    color = TextSecondary.copy(alpha = 0.7f),
+                                    fontFamily = PlusJakartaSans,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                            BasicTextField(
+                                value = replyText,
+                                onValueChange = { replyText = it },
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    color = TextPrimary,
+                                    fontFamily = PlusJakartaSans,
+                                    fontSize = 12.sp,
+                                ),
+                                cursorBrush = SolidColor(accent),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(focusRequester)
+                                    .testTag("island_reply_input")
+                                    .onFocusChanged { onReplyFocusChange(it.isFocused) },
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .scale(sendScale)
+                                .clip(CircleShape)
+                                .background(if (replyText.isNotBlank()) accent else Color(0xFF283044))
+                                .clickable(enabled = replyText.isNotBlank()) {
+                                    val trimmed = replyText.trim()
+                                    if (trimmed.isNotEmpty() && replyAction != null) {
+                                        val ok = onSendReply(item, replyAction, trimmed)
+                                        if (ok) {
+                                            replyText = ""
+                                            isSentSuccess = true
+                                            scope.launch {
+                                                delay(1050L)
+                                                onReplyModeChange(false)
+                                                onReplyComplete()
+                                            }
+                                        }
+                                    }
+                                }
+                                .testTag("island_reply_send"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Send,
+                                contentDescription = "Kirim balasan",
+                                tint = if (replyText.isNotBlank()) IslandPureBlack else TextSecondary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                 }
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                Text(
-                    text = "Tahan untuk buka • Geser atas tutup",
-                    color = TextSecondary.copy(alpha = 0.7f),
-                    fontSize = 10.sp,
-                )
+                else -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (replyAction != null) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(accent.copy(alpha = 0.22f))
+                                    .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                                    .clickable {
+                                        isReplyOpen = true
+                                    }
+                                    .testTag("island_reply_toggle"),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Reply,
+                                    contentDescription = "Balas pesan",
+                                    tint = accent,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Balas",
+                                    color = accent,
+                                    fontFamily = PlusJakartaSans,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                            TextButton(
+                                onClick = onOpenApp,
+                                colors = ButtonDefaults.textButtonColors(
+                                    containerColor = Color(0xFF1C2230),
+                                    contentColor = TextPrimary,
+                                ),
+                                shape = RoundedCornerShape(18.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .testTag("island_open_button"),
+                            ) {
+                                Text("Buka", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            }
+                        } else {
+                            // Notifikasi tidak mendukung balas langsung → tombol "Buka" jelas
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(accent.copy(alpha = 0.2f))
+                                    .border(1.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(18.dp))
+                                    .clickable(onClick = onOpenApp)
+                                    .testTag("island_open_button"),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                    contentDescription = "Buka aplikasi",
+                                    tint = accent,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Buka",
+                                    color = accent,
+                                    fontFamily = PlusJakartaSans,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                            item.actions.firstOrNull()?.let { act ->
+                                TextButton(
+                                    onClick = { onTriggerAction(item, act) },
+                                    colors = ButtonDefaults.textButtonColors(
+                                        containerColor = Color(0xFF1C2230),
+                                        contentColor = TextPrimary,
+                                    ),
+                                    shape = RoundedCornerShape(18.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                    modifier = Modifier.height(36.dp),
+                                ) {
+                                    Text(act.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -627,6 +834,7 @@ private fun ExpandedBatteryContent(
     accent: Color,
     onDismiss: () -> Unit,
 ) {
+    val isFull = item.isCharging && item.level >= 99
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -657,6 +865,7 @@ private fun ExpandedBatteryContent(
                 Text(
                     text = when {
                         item.isLowWarning -> "Baterai Lemah"
+                        isFull -> "Baterai Penuh"
                         item.isCharging -> "Sedang Mengisi Daya"
                         else -> "Status Baterai"
                     },
@@ -665,8 +874,12 @@ private fun ExpandedBatteryContent(
                     fontSize = 14.sp,
                 )
                 Text(
-                    text = if (item.isLowWarning) "Segera sambungkan pengisi daya"
-                    else "Daya tersimpan saat ini",
+                    text = when {
+                        item.isLowWarning -> "Segera sambungkan pengisi daya"
+                        isFull -> "Pengisian selesai • 100% berkilau"
+                        item.level < 20 && item.isCharging -> "Daya sangat rendah, terus mengisi"
+                        else -> "Daya tersimpan saat ini"
+                    },
                     color = TextSecondary,
                     fontSize = 11.sp,
                 )
@@ -676,7 +889,7 @@ private fun ExpandedBatteryContent(
                 color = accent,
                 fontFamily = SpaceGrotesk,
                 fontWeight = FontWeight.Bold,
-                fontSize = 20.sp,
+                fontSize = 22.sp,
             )
         }
 

@@ -224,10 +224,13 @@ class IslandNotificationListenerService : NotificationListenerService() {
         if (isOngoing && notification.actions.isNullOrEmpty()) return
 
         val appName = loadAppName(sbn.packageName)
-        val title = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
+        val extractedMessage = extractChatMessage(notification, extras)
+        val title = extractedMessage?.senderName
+            ?: extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
             ?: extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
             ?: appName
-        val text = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+        val text = extractedMessage?.text
+            ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
             ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
             ?: extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
             ?: ""
@@ -236,6 +239,7 @@ class IslandNotificationListenerService : NotificationListenerService() {
 
         val actions = extractActions(notification)
         val icon = loadAppIcon(sbn.packageName)
+        val senderAvatar = extractedMessage?.avatar ?: loadLargeIconAvatar(notification)
         val dominant = ColorExtractor.extractVibrantArgb(icon)
 
         app.eventBus.postNotification(
@@ -246,12 +250,54 @@ class IslandNotificationListenerService : NotificationListenerService() {
                 title = title,
                 text = text,
                 appIcon = icon,
+                senderAvatar = senderAvatar,
                 dominantColorArgb = dominant,
                 actions = actions,
                 isFromSystemListener = true,
                 contentIntent = notification.contentIntent,
             )
         )
+    }
+
+    private data class ChatMessageExtract(
+        val senderName: String?,
+        val text: String?,
+        val avatar: android.graphics.Bitmap?,
+    )
+
+    private fun extractChatMessage(notification: Notification, extras: Bundle): ChatMessageExtract? {
+        return try {
+            val rawMessages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                extras.getParcelableArray(Notification.EXTRA_MESSAGES, android.os.Parcelable::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+            }
+            val lastBundle = rawMessages?.lastOrNull() as? Bundle ?: return null
+            val msgText = lastBundle.getCharSequence("text")?.toString()?.takeIf { it.isNotBlank() }
+            val senderPerson = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                lastBundle.getParcelable("sender_person", android.app.Person::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                lastBundle.getParcelable("sender_person")
+            }
+            val senderName = senderPerson?.name?.toString()?.takeIf { it.isNotBlank() }
+                ?: lastBundle.getCharSequence("sender")?.toString()?.takeIf { it.isNotBlank() }
+            val avatar = senderPerson?.icon?.let { icon ->
+                BitmapUtils.drawableToSmallBitmap(icon.loadDrawable(this), maxSizePx = 96)
+            }
+            if (senderName == null && msgText == null && avatar == null) null
+            else ChatMessageExtract(senderName, msgText, avatar)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun loadLargeIconAvatar(notification: Notification) = try {
+        val largeIcon = notification.getLargeIcon()
+        largeIcon?.let { BitmapUtils.drawableToSmallBitmap(it.loadDrawable(this), maxSizePx = 96) }
+    } catch (_: Throwable) {
+        null
     }
 
     private fun isCallNotification(notification: Notification?): Boolean {
