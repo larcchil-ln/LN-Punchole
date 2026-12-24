@@ -1,17 +1,16 @@
 name: Build Rilis LN Island
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   release:
     runs-on: ubuntu-latest
-    env:
-      VERSION_NAME: ${{ vars.VERSION_NAME || '1.0' }}
-      VERSION_CODE: ${{ vars.VERSION_CODE || github.run_number }}
     steps:
       - uses: actions/checkout@v4
 
@@ -29,8 +28,11 @@ jobs:
           test -n "$KEYSTORE_BASE64" || { echo "Secret KEYSTORE_BASE64 belum diisi"; exit 1; }
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.jks"
 
-      - name: Atur versi
+      - name: Atur versi otomatis
         run: |
+          VERSION_CODE=$((GITHUB_RUN_NUMBER + 100))
+          VERSION_NAME="1.${GITHUB_RUN_NUMBER}"
+          echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
           sed -i -E "s/versionCode = [0-9]+/versionCode = ${VERSION_CODE}/" app/build.gradle.kts
           sed -i -E "s/versionName = \"[^\"]*\"/versionName = \"${VERSION_NAME}\"/" app/build.gradle.kts
 
@@ -47,10 +49,9 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: bash ./gradlew :app:assembleRelease --stacktrace
 
-      - name: Terbitkan rilis
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cp app/build/outputs/apk/release/app-release.apk "LN-Island-${VERSION_NAME}.apk"
-          gh release create "v${VERSION_NAME}-${VERSION_CODE}" "LN-Island-${VERSION_NAME}.apk" \
-            --target "$GITHUB_SHA" --title "LN Island ${VERSION_NAME}" --generate-notes
+      - name: Simpan APK sebagai artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LN-Island-${{ env.VERSION_NAME }}
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
