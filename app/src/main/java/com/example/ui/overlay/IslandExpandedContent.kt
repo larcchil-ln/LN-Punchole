@@ -122,7 +122,7 @@ fun ExpandedIslandCard(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(start = 20.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         when (item) {
@@ -158,7 +158,7 @@ fun ExpandedIslandCard(
                 onCollapse = onCollapse,
             )
 
-            is IslandItem.BatteryItem -> ExpandedBatteryContent(
+            is IslandItem.BatteryItem -> FlowBatteryContent(
                 item = item,
                 accent = if (item.isLowWarning) StatusDanger else chargingColorForLevel(item.level),
                 onDismiss = onDismiss,
@@ -825,83 +825,6 @@ private fun ExpandedMediaContent(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ExpandedBatteryContent(
-    item: IslandItem.BatteryItem,
-    accent: Color,
-    onDismiss: () -> Unit,
-) {
-    val isFull = item.isCharging && item.level >= 99
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .clickable(onClick = onDismiss),
-        verticalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = if (item.isLowWarning) Icons.Rounded.BatteryAlert
-                    else Icons.Rounded.BatteryChargingFull,
-                    contentDescription = "Baterai",
-                    tint = accent,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = when {
-                        item.isLowWarning -> "Baterai Lemah"
-                        isFull -> "Baterai Penuh"
-                        item.isCharging -> "Sedang Mengisi Daya"
-                        else -> "Status Baterai"
-                    },
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                )
-                Text(
-                    text = when {
-                        item.isLowWarning -> "Segera sambungkan pengisi daya"
-                        isFull -> "Pengisian selesai • 100% berkilau"
-                        item.level < 20 && item.isCharging -> "Daya sangat rendah, terus mengisi"
-                        else -> "Daya tersimpan saat ini"
-                    },
-                    color = TextSecondary,
-                    fontSize = 11.sp,
-                )
-            }
-            Text(
-                text = "${item.level}%",
-                color = accent,
-                fontFamily = SpaceGrotesk,
-                fontWeight = FontWeight.Bold,
-                fontSize = 22.sp,
-            )
-        }
-
-        LinearProgressIndicator(
-            progress = { (item.level / 100f).coerceIn(0f, 1f) },
-            color = accent,
-            trackColor = Color(0xFF232938),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(6.dp)
-                .clip(RoundedCornerShape(3.dp)),
-        )
     }
 }
 

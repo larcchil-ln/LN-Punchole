@@ -537,7 +537,7 @@ fun DynamicIslandOverlay(
                 .width(animatedWidth)
                 .height(animatedHeight)
                 .then(
-                    if (effectiveMode != IslandSizeMode.IDLE && !settings.powerSaverMode) {
+                    if (effectiveMode == IslandSizeMode.COMPACT && !settings.powerSaverMode) {
                         Modifier.shadow(
                             elevation = if (effectiveMode == IslandSizeMode.EXPANDED) 16.dp else 7.dp,
                             shape = shape,
@@ -547,16 +547,19 @@ fun DynamicIslandOverlay(
                     } else Modifier
                 )
                 .clip(shape)
-                .background(if (effectiveMode == IslandSizeMode.IDLE && isCircleMode && !settings.showIdleCutout) Color.Transparent else islandBgColor)
+                .background(if (effectiveMode == IslandSizeMode.EXPANDED || (effectiveMode == IslandSizeMode.IDLE && isCircleMode && !settings.showIdleCutout)) Color.Transparent else islandBgColor)
                 .then(
-                    if (theme == IslandThemePreset.GLASS && effectiveMode != IslandSizeMode.IDLE) {
+                    if (effectiveMode == IslandSizeMode.EXPANDED) Modifier.islandFlow(state.activeItem, activeAccent) else Modifier
+                )
+                .then(
+                    if (theme == IslandThemePreset.GLASS && effectiveMode == IslandSizeMode.COMPACT) {
                         Modifier.background(
                             Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.12f), Color.Transparent))
                         )
                     } else Modifier
                 )
                 .border(
-                    width = if (effectiveMode == IslandSizeMode.IDLE) 0.dp else 1.15.dp,
+                    width = if (effectiveMode == IslandSizeMode.COMPACT) 1.15.dp else 0.dp,
                     brush = borderBrush,
                     shape = shape,
                 )
