@@ -312,7 +312,7 @@ fun DynamicIslandOverlay(
                 }
                 is IslandItem.CallItem -> 132.dp
                 is IslandItem.MediaItem -> 150.dp
-                is IslandItem.BatteryItem -> 104.dp
+                is IslandItem.BatteryItem -> 72.dp
                 is IslandItem.TorchItem -> 96.dp
                 is IslandItem.TimerItem -> 124.dp
                 null -> idleH.dp
@@ -332,7 +332,7 @@ fun DynamicIslandOverlay(
         else -> 0.dp
     }
 
-    val animatedWidth by animateDpAsState(targetValue = targetWidth, animationSpec = dpSpring, label = "islandW")
+    val animatedWidth by animateDpAsState(targetValue = if (effectiveMode == IslandSizeMode.EXPANDED && state.activeItem is IslandItem.BatteryItem) 228.dp else targetWidth, animationSpec = dpSpring, label = "islandW")
     val animatedHeight by animateDpAsState(targetValue = targetHeight, animationSpec = dpSpring, label = "islandH")
     val animatedRadius by animateDpAsState(targetValue = targetRadius, animationSpec = dpSpring, label = "islandR")
     val animatedCardTop by animateDpAsState(targetValue = cardTopOffsetTarget, animationSpec = dpSpring, label = "islandDrop")
@@ -558,10 +558,8 @@ fun DynamicIslandOverlay(
                         )
                     } else Modifier
                 )
-                .border(
-                    width = if (effectiveMode == IslandSizeMode.COMPACT) 1.15.dp else 0.dp,
-                    brush = borderBrush,
-                    shape = shape,
+                .then(
+                    if (effectiveMode == IslandSizeMode.COMPACT) Modifier.border(1.15.dp, borderBrush, shape) else Modifier
                 )
                 .pointerInput(effectiveMode, state.activeItem?.id) {
                     if (effectiveMode == IslandSizeMode.IDLE) return@pointerInput

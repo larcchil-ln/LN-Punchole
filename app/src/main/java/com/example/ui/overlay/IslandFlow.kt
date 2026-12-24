@@ -12,7 +12,17 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,10 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.IslandItem
-import com.example.ui.theme.PlusJakartaSans
-import com.example.ui.theme.SpaceGrotesk
 import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
 
 /** Latar tanpa kotak: bayangan lembut + garis cahaya yang mengalir dari arah kamera. */
@@ -57,23 +64,32 @@ fun Modifier.islandFlow(item: IslandItem?, accent: Color): Modifier {
         0f, 1f, infiniteRepeatable(tween(1800, easing = LinearEasing), RepeatMode.Restart), label = "flowPhase",
     )
     return drawWithContent {
-        // Bayangan bertepi halus agar teks terbaca di wallpaper terang
-        for (i in 0..7) {
-            val inset = i * 2.dp.toPx()
-            drawRoundRect(
-                color = Color.Black.copy(alpha = 0.22f * enter.value),
-                topLeft = Offset(inset, inset),
-                size = Size(size.width - inset * 2, size.height - inset * 2),
-                cornerRadius = CornerRadius(34.dp.toPx()),
+        // Kabut gelap tanpa tepi, memudar sebelum batas jendela
+        val half = size.width / 2f
+        scale(1f, size.height / size.width, center) {
+            drawCircle(
+                Brush.radialGradient(
+                    0f to Color.Black.copy(alpha = 0.9f * enter.value),
+                    0.65f to Color.Black.copy(alpha = 0.75f * enter.value),
+                    1f to Color.Transparent,
+                    center = center,
+                    radius = half,
+                ),
+                radius = half,
             )
         }
+        // Garis pindai HUD
+        val scanX = size.width * phase
+        drawLine(
+            Brush.horizontalGradient(listOf(Color.Transparent, accent.copy(alpha = 0.9f), Color.Transparent), scanX - 40.dp.toPx(), scanX + 40.dp.toPx()),
+            Offset(0f, size.height - 3.dp.toPx()),
+            Offset(size.width, size.height - 3.dp.toPx()),
+            1.dp.toPx(),
+        )
         drawContent()
         val x = 9.dp.toPx()
         when (item) {
-            is IslandItem.BatteryItem -> {
-                strand(x, size.height * 0.36f, accent, enter.value, phase)
-                strand(x, size.height * 0.78f, accent, enter.value, (phase + 0.5f) % 1f)
-            }
+            is IslandItem.BatteryItem -> strand(x, size.height * 0.5f, accent, enter.value, phase)
             is IslandItem.CallItem -> for (i in 0..2) {
                 val p = (phase + i / 3f) % 1f
                 drawCircle(accent.copy(alpha = (1f - p) * 0.55f), 70.dp.toPx() * p, Offset(x, 0f), style = Stroke(1.5.dp.toPx()))
@@ -96,11 +112,11 @@ fun Modifier.islandFlow(item: IslandItem?, accent: Color): Modifier {
 
 /** Satu cabang: turun dari kamera lalu berbelok ke isi, dengan titik cahaya berjalan. */
 private fun DrawScope.strand(x: Float, endY: Float, color: Color, enter: Float, phase: Float) {
-    val bend = 10.dp.toPx()
+    val bend = 8.dp.toPx()
     val path = Path().apply {
         moveTo(x, 0f)
         lineTo(x, endY - bend)
-        quadraticTo(x, endY, x + bend, endY)
+        lineTo(x + bend * 0.7f, endY)
     }
     val measure = PathMeasure().apply { setPath(path, false) }
     val shown = Path()
@@ -111,6 +127,15 @@ private fun DrawScope.strand(x: Float, endY: Float, color: Color, enter: Float, 
         drawCircle(color.copy(alpha = 0.25f), 5.dp.toPx(), dot)
         drawCircle(color, 2.dp.toPx(), dot)
     }
+}
+
+/** Ikut penilaian sistem: penanda Samsung, atau kemampuan maksimum charger. */
+private fun isFastCharger(context: Context): Boolean {
+    val status = context.applicationContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return false
+    if (status.getBooleanExtra("hv_charger", false)) return true
+    val microAmp = status.getIntExtra("max_charging_current", 0).toDouble()
+    val microVolt = status.getIntExtra("max_charging_voltage", 0).toDouble()
+    return microAmp * microVolt / 1e12 >= 12.0
 }
 
 /** Perkiraan daya masuk ke baterai dalam watt; null bila sensor tidak memberi angka wajar. */
@@ -129,9 +154,11 @@ private fun readChargeWatt(context: Context): Float? {
 fun FlowBatteryContent(item: IslandItem.BatteryItem, accent: Color, onDismiss: () -> Unit) {
     val context = LocalContext.current
     var watt by remember { mutableStateOf<Float?>(null) }
+    var fast by remember { mutableStateOf(false) }
     LaunchedEffect(item.isCharging) {
         while (item.isCharging) {
             watt = readChargeWatt(context)
+            fast = isFastCharger(context)
             delay(2000L)
         }
     }
@@ -141,23 +168,76 @@ fun FlowBatteryContent(item: IslandItem.BatteryItem, accent: Color, onDismiss: (
     val status = when {
         !item.isCharging -> "Baterai lemah"
         item.level >= 99 -> "Baterai penuh"
-        watt == null -> "Mengisi daya"
-        watt!! >= 10f -> "Isi daya cepat"
-        else -> "Isi daya biasa"
+        fast -> "Isi daya cepat"
+        else -> "Mengisi daya"
     }
-    Column(
-        modifier = Modifier.fillMaxSize().clickable(onClick = onDismiss).padding(start = 14.dp),
-        verticalArrangement = Arrangement.SpaceEvenly,
+    Row(
+        modifier = Modifier.fillMaxSize().clickable(onClick = onDismiss).padding(start = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text("${count.value.toInt()}", color = accent, fontSize = 38.sp, fontFamily = SpaceGrotesk, fontWeight = FontWeight.Bold)
-            Text("%", color = accent, fontSize = 18.sp, fontFamily = SpaceGrotesk, modifier = Modifier.padding(start = 2.dp, bottom = 7.dp))
-        }
-        Row {
-            Text(status, color = TextPrimary, fontSize = 13.sp, fontFamily = PlusJakartaSans, fontWeight = FontWeight.SemiBold)
+        Column(modifier = Modifier.fillMaxWidth().padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             val w = watt
-            if (item.isCharging && w != null) {
-                Text("  ±${String.format("%.1f", w)} W", color = TextSecondary, fontSize = 13.sp, fontFamily = SpaceGrotesk)
+            val power = if (item.isCharging && w != null) " · ${String.format("%.1f", w)}W" else ""
+            Text(status.uppercase() + power, color = TextPrimary, fontSize = 9.sp, letterSpacing = 1.2.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
+            val pulse by rememberInfiniteTransition(label = "cell").animateFloat(
+                0.25f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "cellAlpha",
+            )
+            val goo by rememberInfiniteTransition(label = "goo").animateFloat(
+                0f, 1f, infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart), label = "gooPhase",
+            )
+            // Angka persen menumpang di ujung isian bar
+            BoxWithConstraints(Modifier.fillMaxWidth().height(17.dp)) {
+                val labelWidth = 42.dp
+                val x = (maxWidth * (count.value / 100f) - labelWidth / 2).coerceIn(0.dp, maxWidth - labelWidth)
+                Text(
+                    "${count.value.toInt()}%",
+                    color = accent,
+                    fontSize = 13.sp,
+                    lineHeight = 16.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    modifier = Modifier.offset(x = x).width(labelWidth),
+                )
+            }
+            Canvas(Modifier.fillMaxWidth().height(14.dp)) {
+                val barTop = 3.dp.toPx()
+                val barHeight = 8.dp.toPx()
+                val cells = 18
+                val gap = 2.dp.toPx()
+                val cell = (size.width - gap * (cells - 1)) / cells
+                val filled = (count.value / 100f * cells).toInt()
+                for (i in 0 until cells) {
+                    val alpha = when {
+                        i < filled -> 1f
+                        i == filled && item.isCharging -> pulse
+                        else -> 0.15f
+                    }
+                    drawRect(accent.copy(alpha = alpha), Offset(i * (cell + gap), barTop), Size(cell, barHeight))
+                }
+                // Gumpalan lengket: lepas dari ujung isi, meregang, lalu tertarik kembali
+                if (item.isCharging && goo < 0.7f) {
+                    val t = kotlin.math.sin(goo / 0.7f * Math.PI).toFloat()
+                    val cy = barTop + barHeight / 2f
+                    val r = 5.dp.toPx()
+                    val start = (size.width * count.value / 100f).coerceIn(r, size.width - r)
+                    val end = (start + 30.dp.toPx() * t).coerceAtMost(size.width - r)
+                    val dropRadius = r * (1f - 0.3f * t)
+                    val mid = (start + end) / 2f
+                    val waist = r * (1f - 0.85f * t)
+                    val neck = Path().apply {
+                        moveTo(start, cy - r)
+                        quadraticTo(mid, cy - waist, end, cy - dropRadius)
+                        lineTo(end, cy + dropRadius)
+                        quadraticTo(mid, cy + waist, start, cy + r)
+                        close()
+                    }
+                    drawPath(neck, accent)
+                    drawCircle(accent, r, Offset(start, cy))
+                    drawCircle(accent, dropRadius, Offset(end, cy))
+                }
             }
         }
     }
