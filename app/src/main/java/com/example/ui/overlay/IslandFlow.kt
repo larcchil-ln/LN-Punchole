@@ -66,7 +66,7 @@ fun Modifier.islandFlow(item: IslandItem?, accent: Color): Modifier {
     return drawWithContent {
         // Kabut gelap tanpa tepi, memudar sebelum batas jendela
         val half = size.width / 2f
-        scale(1f, size.height / size.width, center) {
+        if (half > 1f && size.height > 1f) scale(1f, size.height / size.width, center) {
             drawCircle(
                 Brush.radialGradient(
                     0f to Color.Black.copy(alpha = 0.9f * enter.value),
@@ -189,7 +189,7 @@ fun FlowBatteryContent(item: IslandItem.BatteryItem, accent: Color, onDismiss: (
             // Angka persen menumpang di ujung isian bar
             BoxWithConstraints(Modifier.fillMaxWidth().height(17.dp)) {
                 val labelWidth = 42.dp
-                val x = (maxWidth * (count.value / 100f) - labelWidth / 2).coerceIn(0.dp, maxWidth - labelWidth)
+                val x = (maxWidth * (count.value / 100f) - labelWidth / 2).coerceIn(0.dp, (maxWidth - labelWidth).coerceAtLeast(0.dp))
                 Text(
                     "${count.value.toInt()}%",
                     color = accent,
@@ -218,7 +218,7 @@ fun FlowBatteryContent(item: IslandItem.BatteryItem, accent: Color, onDismiss: (
                     drawRect(accent.copy(alpha = alpha), Offset(i * (cell + gap), barTop), Size(cell, barHeight))
                 }
                 // Gumpalan lengket: lepas dari ujung isi, meregang, lalu tertarik kembali
-                if (item.isCharging && goo < 0.7f) {
+                if (item.isCharging && goo < 0.7f && size.width > 20.dp.toPx()) {
                     val t = kotlin.math.sin(goo / 0.7f * Math.PI).toFloat()
                     val cy = barTop + barHeight / 2f
                     val r = 5.dp.toPx()
