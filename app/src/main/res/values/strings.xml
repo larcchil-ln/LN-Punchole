@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">LN Island</string>
+    <string name="accessibility_service_label">LN Island Overlay</string>
+    <string name="accessibility_service_description">Menampilkan kapsul notifikasi bergaya Dynamic Island di sekitar kamera depan kiri atas. Layanan ini tidak membaca konten layar, tidak mengumpulkan data, dan berjalan 100% lokal tanpa internet.</string>
+    <string name="notification_listener_label">LN Island Notifikasi</string>
+    <string name="test_channel_name">Uji LN Island</string>
+    <string name="test_channel_desc">Notifikasi lokal untuk menguji tampilan LN Island di sekitar kamera.</string>
+</resources>

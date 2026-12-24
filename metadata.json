@@ -1,0 +1,6 @@
+{
+  "name": "LN Island",
+  "description": "Notifikasi bergaya Dynamic Island ringan di sekitar kamera punch-hole kiri atas untuk Samsung Galaxy M11.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
