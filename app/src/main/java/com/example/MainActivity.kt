@@ -272,6 +272,9 @@ private fun LnIslandRoot(viewModel: MainViewModel) {
                                         onOpenAppNotificationSettings = { pkg ->
                                             viewModel.openAppNotificationSettings(context, pkg)
                                         },
+                                        onSaveAppOverride = { viewModel.saveAppStyleOverride(it) },
+                                        onRemoveAppOverride = { viewModel.removeAppStyleOverride(it) },
+                                        onTestHaptic = { viewModel.testHapticPattern(it) },
                                     )
 
                                     LnTab.SETTINGS -> PreferencesScreen(
@@ -281,6 +284,7 @@ private fun LnIslandRoot(viewModel: MainViewModel) {
                                         onAddPriorityRule = { viewModel.addPriorityRule(it) },
                                         onRemovePriorityRule = { viewModel.removePriorityRule(it) },
                                         onRefreshPermissions = { viewModel.refreshPermissions() },
+                                        onTestSample = { sample -> viewModel.triggerTestOnIsland(sample) },
                                         onOpenBatterySettings = { viewModel.openBatteryOptimizationSettings(context) },
                                         onOpenAppInfo = { viewModel.openAppDetailsSettings(context) },
                                     )

@@ -219,6 +219,29 @@ class IslandAccessibilityService : AccessibilityService() {
                     }
                 }
 
+                // Jalankan pola getar per aplikasi ketika notifikasi / panggilan masuk
+                LaunchedEffect(overlayState.hapticNonce) {
+                    if (overlayState.hapticNonce > 0L) {
+                        performHapticPattern(overlayState.lastHapticPattern)
+                    }
+                }
+
+                // Musik: kartu muncul sebentar saat lagu berganti, lalu kembali ke bentuk diam/ringkas
+                LaunchedEffect(overlayState.mediaChangePopupNonce, overlayState.isScreenOn) {
+                    if (overlayState.mediaChangePopupNonce > 0L && overlayState.isScreenOn) {
+                        if (overlayState.activeItem is IslandItem.MediaItem) {
+                            app.eventBus.setSizeMode(IslandSizeMode.EXPANDED)
+                            val ms = (settings.effectDurationSec * 1000f).toLong().coerceIn(2200L, 6000L)
+                            delay(ms)
+                            if (app.eventBus.state.value.activeItem is IslandItem.MediaItem &&
+                                app.eventBus.state.value.sizeMode == IslandSizeMode.EXPANDED
+                            ) {
+                                app.eventBus.setSizeMode(IslandSizeMode.COMPACT)
+                            }
+                        }
+                    }
+                }
+
                 // Auto-dismiss / ciutkan setelah durasi tampil habis
                 LaunchedEffect(
                     overlayState.activeItem?.id,
@@ -239,8 +262,11 @@ class IslandAccessibilityService : AccessibilityService() {
                     }
                 }
 
-                LaunchedEffect(settings.posXDp, settings.posYDp, overlayState.sizeMode) {
-                    updateOverlayPosition(settings.posXDp, settings.posYDp)
+                // Terapkan posisi & ukuran aktif secara langsung tanpa restart
+                val activeX = settings.activePosXDp()
+                val activeY = settings.activePosYDp()
+                LaunchedEffect(activeX, activeY, settings.idleShapeMode, overlayState.sizeMode) {
+                    updateOverlayPosition(activeX, activeY)
                 }
 
                 LnIslandTheme(accentColor = settings.accentColor) {
@@ -356,7 +382,12 @@ class IslandAccessibilityService : AccessibilityService() {
     }
 
     private fun performHapticIfEnabled() {
+        performHapticPattern(com.example.data.HapticPattern.SHORT)
+    }
+
+    private fun performHapticPattern(pattern: com.example.data.HapticPattern) {
         if (!app.settingsRepository.settings.value.hapticEnabled) return
+        val effect = pattern.toVibrationEffect() ?: return
         try {
             val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 getSystemService(VibratorManager::class.java)?.defaultVibrator
@@ -364,7 +395,7 @@ class IslandAccessibilityService : AccessibilityService() {
                 @Suppress("DEPRECATION")
                 getSystemService(VIBRATOR_SERVICE) as? Vibrator
             }
-            vibrator?.vibrate(VibrationEffect.createOneShot(18L, VibrationEffect.DEFAULT_AMPLITUDE))
+            vibrator?.vibrate(effect)
         } catch (_: Throwable) {
         }
     }

@@ -20,7 +20,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.RoundedCorner
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -36,6 +38,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.IdleShapeMode
 import com.example.data.IslandSettings
 import com.example.model.IslandItem
 import com.example.model.IslandSizeMode
@@ -48,6 +51,7 @@ import com.example.ui.theme.SpaceGrotesk
 import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -62,6 +66,7 @@ fun LayoutStudioScreen(
     onResetM11: () -> Unit,
 ) {
     val accent = settings.accentColor
+    val isCircle = settings.idleShapeMode == IdleShapeMode.CIRCLE
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -81,7 +86,7 @@ fun LayoutStudioScreen(
                         color = TextPrimary,
                     )
                     Text(
-                        text = "Sesuaikan posisi tepat di atas kamera punch-hole kiri atas.",
+                        text = "Diterapkan langsung tanpa restart di kamera kiri atas.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary,
                     )
@@ -114,6 +119,63 @@ fun LayoutStudioScreen(
                     onModeChange(next)
                 },
             )
+        }
+
+        // Pemilih Bentuk Kondisi Diam: Bulatan (default) vs Pil
+        item {
+            ObsidianCard {
+                SectionTitle(
+                    title = "Bentuk Kondisi Diam",
+                    subtitle = "Pilih Bulatan agar jam & ikon status bar tetap bebas.",
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    IdleShapeMode.entries.forEach { shapeMode ->
+                        val selected = shapeMode == settings.idleShapeMode
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (selected) accent.copy(alpha = 0.16f) else SurfaceElevated)
+                                .border(
+                                    width = if (selected) 1.6.dp else 1.dp,
+                                    color = if (selected) accent else OutlineSubtle,
+                                    shape = RoundedCornerShape(16.dp),
+                                )
+                                .clickable { onUpdateSettings { it.copy(idleShapeMode = shapeMode) } }
+                                .padding(12.dp)
+                                .testTag("idle_shape_${shapeMode.id}"),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = if (shapeMode == IdleShapeMode.CIRCLE)
+                                        Icons.Rounded.RadioButtonUnchecked else Icons.Rounded.RoundedCorner,
+                                    contentDescription = null,
+                                    tint = if (selected) accent else TextSecondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = shapeMode.label,
+                                    color = if (selected) accent else TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = shapeMode.subtitle,
+                                color = TextSecondary,
+                                fontSize = 10.sp,
+                                lineHeight = 13.sp,
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         // Pemilih ukuran (Diam, Ringkas, Penuh)
@@ -176,75 +238,113 @@ fun LayoutStudioScreen(
             }
         }
 
-        // Slider posisi & dimensi
+        // Slider terpisah sesuai bentuk aktif (Bulatan atau Pil)
         item {
             ObsidianCard {
-                SectionTitle(
-                    title = "Posisi & Ukuran Kamera",
-                    subtitle = "Ubah nilai lalu cek keselarasan di bilah atas secara langsung.",
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-
-                LabeledSlider(
-                    label = "Posisi X (dari kiri)",
-                    value = settings.posXDp,
-                    valueRange = 0f..40f,
-                    unit = "dp",
-                    accent = accent,
-                    testTag = "slider_pos_x",
-                    onValueChange = { v -> onUpdateSettings { it.copy(posXDp = v) } },
-                )
-                LabeledSlider(
-                    label = "Posisi Y (dari atas)",
-                    value = settings.posYDp,
-                    valueRange = 0f..28f,
-                    unit = "dp",
-                    accent = accent,
-                    testTag = "slider_pos_y",
-                    onValueChange = { v -> onUpdateSettings { it.copy(posYDp = v) } },
-                )
-                LabeledSlider(
-                    label = "Lebar Diam (diameter kamera)",
-                    value = settings.idleWidthDp,
-                    valueRange = 18f..48f,
-                    unit = "dp",
-                    accent = accent,
-                    testTag = "slider_idle_width",
-                    onValueChange = { v -> onUpdateSettings { it.copy(idleWidthDp = v) } },
-                )
-                LabeledSlider(
-                    label = "Tinggi Pil / Status Bar",
-                    value = settings.heightDp,
-                    valueRange = 20f..40f,
-                    unit = "dp",
-                    accent = accent,
-                    testTag = "slider_height",
-                    onValueChange = { v -> onUpdateSettings { it.copy(heightDp = v) } },
-                )
-                LabeledSlider(
-                    label = "Radius Sudut (kartu penuh)",
-                    value = settings.cornerRadiusDp,
-                    valueRange = 10f..32f,
-                    unit = "dp",
-                    accent = accent,
-                    testTag = "slider_radius",
-                    onValueChange = { v -> onUpdateSettings { it.copy(cornerRadiusDp = v) } },
-                )
-                LabeledSlider(
-                    label = "Lebar Area Jam",
-                    value = settings.clockAreaWidthDp,
-                    valueRange = 64f..140f,
-                    unit = "dp",
-                    accent = accent,
-                    testTag = "slider_clock_width",
-                    onValueChange = { v -> onUpdateSettings { it.copy(clockAreaWidthDp = v) } },
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "Tips: Pada mode Ringkas, pastikan tepi kanan pil menutupi seluruh angka jam sistem sehingga jam tidak terpotong sebagian.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                )
+                if (isCircle) {
+                    SectionTitle(
+                        title = "Slider Bulatan Kamera",
+                        subtitle = "Atur cincin hanya membungkus punch-hole tanpa menyentuh jam.",
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    LabeledSlider(
+                        label = "Posisi X (Bulatan)",
+                        value = settings.circlePosXDp,
+                        valueRange = 0f..40f,
+                        unit = "dp",
+                        accent = accent,
+                        testTag = "slider_circle_x",
+                        onValueChange = { v -> onUpdateSettings { it.copy(circlePosXDp = v) } },
+                    )
+                    LabeledSlider(
+                        label = "Posisi Y (Bulatan)",
+                        value = settings.circlePosYDp,
+                        valueRange = 0f..28f,
+                        unit = "dp",
+                        accent = accent,
+                        testTag = "slider_circle_y",
+                        onValueChange = { v -> onUpdateSettings { it.copy(circlePosYDp = v) } },
+                    )
+                    LabeledSlider(
+                        label = "Diameter Bulatan",
+                        value = settings.circleDiameterDp,
+                        valueRange = 18f..44f,
+                        unit = "dp",
+                        accent = accent,
+                        testTag = "slider_circle_diameter",
+                        onValueChange = { v -> onUpdateSettings { it.copy(circleDiameterDp = v) } },
+                    )
+                    LabeledSlider(
+                        label = "Tebal Cincin",
+                        value = settings.circleStrokeWidthDp,
+                        valueRange = 1.2f..5.5f,
+                        unit = "dp",
+                        accent = accent,
+                        testTag = "slider_circle_stroke",
+                        formatValue = { String.format(Locale.US, "%.1f dp", it) },
+                        onValueChange = { v -> onUpdateSettings { it.copy(circleStrokeWidthDp = v) } },
+                    )
+                } else {
+                    SectionTitle(
+                        title = "Slider Mode Pil",
+                        subtitle = "Pastikan tepi kanan pil menutupi seluruh angka jam sistem.",
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    LabeledSlider(
+                        label = "Posisi X (Pil)",
+                        value = settings.posXDp,
+                        valueRange = 0f..40f,
+                        unit = "dp",
+                        accent = accent,
+                        testTag = "slider_pos_x",
+                        onValueChange = { v -> onUpdateSettings { it.copy(posXDp = v) } },
+                    )
+                    LabeledSlider(
+                        label = "Posisi Y (Pil)",
+                        value = settings.posYDp,
+                        valueRange = 0f..28f,
+                        unit = "dp",
+                        accent = accent,
+                        testTag = "slider_pos_y",
+                        onValueChange = { v -> onUpdateSettings { it.copy(posYDp = v) } },
+                    )
+                    LabeledSlider(
+                        label = "Lebar Diam (area kamera)",
+                        value = settings.idleWidthDp,
+                        valueRange = 18f..48f,
+                        unit = "dp",
+                        accent = accent,
+                        testTag = "slider_idle_width",
+                        onValueChange = { v -> onUpdateSettings { it.copy(idleWidthDp = v) } },
+                    )
+                    LabeledSlider(
+                        label = "Tinggi Pil / Status Bar",
+                        value = settings.heightDp,
+                        valueRange = 20f..40f,
+                        unit = "dp",
+                        accent = accent,
+                        testTag = "slider_height",
+                        onValueChange = { v -> onUpdateSettings { it.copy(heightDp = v) } },
+                    )
+                    LabeledSlider(
+                        label = "Radius Sudut (kartu penuh)",
+                        value = settings.cornerRadiusDp,
+                        valueRange = 10f..32f,
+                        unit = "dp",
+                        accent = accent,
+                        testTag = "slider_radius",
+                        onValueChange = { v -> onUpdateSettings { it.copy(cornerRadiusDp = v) } },
+                    )
+                    LabeledSlider(
+                        label = "Lebar Area Jam",
+                        value = settings.clockAreaWidthDp,
+                        valueRange = 64f..140f,
+                        unit = "dp",
+                        accent = accent,
+                        testTag = "slider_clock_width",
+                        onValueChange = { v -> onUpdateSettings { it.copy(clockAreaWidthDp = v) } },
+                    )
+                }
             }
         }
 

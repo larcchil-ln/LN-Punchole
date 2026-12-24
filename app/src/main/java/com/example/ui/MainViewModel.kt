@@ -103,6 +103,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun saveAppStyleOverride(override: com.example.data.AppStyleOverride) {
+        app.settingsRepository.saveAppStyleOverride(override)
+        showMessage("Ciri khas '${override.style.label}' disimpan.")
+    }
+
+    fun removeAppStyleOverride(packageName: String) {
+        app.settingsRepository.removeAppStyleOverride(packageName)
+        showMessage("Ciri khas aplikasi dikembalikan ke default.")
+    }
+
+    fun testHapticPattern(pattern: com.example.data.HapticPattern) {
+        val ctx = getApplication<Application>()
+        val effect = pattern.toVibrationEffect() ?: return
+        try {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                ctx.getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                ctx.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+            }
+            vibrator?.vibrate(effect)
+        } catch (_: Throwable) {
+        }
+    }
+
     fun resetLayoutToM11() {
         app.settingsRepository.resetLayoutToM11()
         showMessage("Posisi direset ke bawaan Samsung Galaxy M11.")

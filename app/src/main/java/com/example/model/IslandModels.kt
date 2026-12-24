@@ -121,6 +121,10 @@ data class OverlayState(
     val audioBeatLevel: Float = 0f,
     val isUsingRealAudio: Boolean = false,
     val liquidDropNonce: Long = 0L,
+    val effectBurstUntilElapsedMs: Long = 0L,
+    val hapticNonce: Long = 0L,
+    val lastHapticPattern: com.example.data.HapticPattern = com.example.data.HapticPattern.SHORT,
+    val mediaChangePopupNonce: Long = 0L,
 )
 
 data class PermissionStatus(

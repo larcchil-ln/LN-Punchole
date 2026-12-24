@@ -76,6 +76,7 @@ fun PreferencesScreen(
     onAddPriorityRule: (PriorityAuraRule) -> Unit,
     onRemovePriorityRule: (String) -> Unit,
     onRefreshPermissions: () -> Unit,
+    onTestSample: (com.example.ui.PreviewSampleType) -> Unit,
     onOpenBatterySettings: () -> Unit,
     onOpenAppInfo: () -> Unit,
 ) {
@@ -100,9 +101,26 @@ fun PreferencesScreen(
                 color = TextPrimary,
             )
             Text(
-                text = "Tema premium, cincin cahaya kamera, konsep khas, dan optimasi baterai.",
+                text = "Tema premium, 13 animasi Canvas, mode hidup, dan optimasi baterai.",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary,
+            )
+        }
+
+        // Mode Hidup (default: Hanya saat ada notifikasi)
+        item {
+            LiveModeCard(
+                settings = settings,
+                onUpdateSettings = onUpdateSettings,
+            )
+        }
+
+        // 13 Gaya Animasi Bulatan & Pil (Notifikasi, Telepon, Musik, Cas)
+        item {
+            CanvasAnimationStudioCard(
+                settings = settings,
+                onUpdateSettings = onUpdateSettings,
+                onTestSample = onTestSample,
             )
         }
 

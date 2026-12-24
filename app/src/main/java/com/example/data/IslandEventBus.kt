@@ -48,6 +48,7 @@ class IslandEventBus(private val settingsRepo: SettingsRepository) {
     private var currentTorchOn: Boolean = false
     private var lastLowBatteryWarnedLevel: Int = -1
     private var dismissedBatteryDuringCharge: Boolean = false
+    private var lastMediaTrackKey: String? = null
 
     @Volatile
     var actionBridge: IslandActionBridge? = null
@@ -66,6 +67,7 @@ class IslandEventBus(private val settingsRepo: SettingsRepository) {
             currentCall = null
             currentMedia = null
             currentTimer = null
+            lastMediaTrackKey = null
             recomputeActive(autoExpandToCompact = false)
         }
     }
@@ -122,7 +124,6 @@ class IslandEventBus(private val settingsRepo: SettingsRepository) {
             if (!settings.featureNotifications) return
             if (!settings.isPackageAllowed(item.packageName)) return
         }
-        // Perbarui jika id sudah ada, atau masukkan ke antrean
         val existingIdx = notificationQueue.indexOfFirst { it.id == item.id }
         if (existingIdx >= 0) {
             notificationQueue[existingIdx] = item
@@ -134,8 +135,17 @@ class IslandEventBus(private val settingsRepo: SettingsRepository) {
             }
             currentQueueIndex = 0
         }
-        // Trigger animasi Liquid Drop setiap notifikasi baru tiba
-        _state.update { it.copy(liquidDropNonce = it.liquidDropNonce + 1L) }
+        val burstMs = (settings.effectDurationSec * 1000f).toLong().coerceIn(2000L, 15000L)
+        val appHaptic = settings.getAppOverride(item.packageName)?.hapticPattern ?: HapticPattern.SHORT
+        _state.update {
+            it.copy(
+                liquidDropNonce = it.liquidDropNonce + 1L,
+                effectBurstUntilElapsedMs = android.os.SystemClock.elapsedRealtime() + burstMs,
+                hapticNonce = it.hapticNonce + 1L,
+                lastHapticPattern = appHaptic,
+            )
+        }
+        // Morphing kartu keluar otomatis dari bentuk aktif (Bulatan atau Pil)
         recomputeActive(autoExpandToCompact = true)
     }
 
@@ -164,6 +174,16 @@ class IslandEventBus(private val settingsRepo: SettingsRepository) {
     fun updateIncomingCall(call: IslandItem.CallItem?, forceShow: Boolean = false) {
         if (!forceShow && call != null && !settingsRepo.settings.value.featureCalls) return
         currentCall = call
+        if (call != null) {
+            val appHaptic = settingsRepo.settings.value.getAppOverride(call.packageName)?.hapticPattern
+                ?: HapticPattern.PULSE
+            _state.update {
+                it.copy(
+                    hapticNonce = it.hapticNonce + 1L,
+                    lastHapticPattern = appHaptic,
+                )
+            }
+        }
         recomputeActive(autoExpandToCompact = call != null)
     }
 
@@ -171,12 +191,25 @@ class IslandEventBus(private val settingsRepo: SettingsRepository) {
         val settings = settingsRepo.settings.value
         if (!forceShow && !settings.featureMedia) {
             currentMedia = null
+            lastMediaTrackKey = null
             recomputeActive(autoExpandToCompact = false)
             return
         }
+        val newTrackKey = media?.let { "${it.packageName}|${it.title}|${it.artist}" }
+        val trackChanged = newTrackKey != null && newTrackKey != lastMediaTrackKey
+        lastMediaTrackKey = newTrackKey
         val wasPlaying = currentMedia?.isPlaying == true
         currentMedia = media
-        val shouldBump = media != null && media.isPlaying && !wasPlaying && _state.value.activeItem == null
+        val shouldBump = media != null && ((media.isPlaying && !wasPlaying) || trackChanged)
+        if (trackChanged && media?.isPlaying == true) {
+            val burstMs = (settings.effectDurationSec * 1000f).toLong().coerceIn(2000L, 12000L)
+            _state.update {
+                it.copy(
+                    mediaChangePopupNonce = it.mediaChangePopupNonce + 1L,
+                    effectBurstUntilElapsedMs = android.os.SystemClock.elapsedRealtime() + burstMs,
+                )
+            }
+        }
         recomputeActive(autoExpandToCompact = shouldBump)
     }
 

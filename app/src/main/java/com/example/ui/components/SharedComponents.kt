@@ -230,7 +230,7 @@ fun GalaxyM11LivePreview(
     onModeToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val frameHeight = if (previewMode == IslandSizeMode.EXPANDED) 232.dp else 104.dp
+    val frameHeight = if (previewMode == IslandSizeMode.EXPANDED) 256.dp else 108.dp
     val theme = settings.themePreset
     var dropNonce by remember { mutableLongStateOf(0L) }
 
@@ -286,7 +286,7 @@ fun GalaxyM11LivePreview(
                     )
                 }
 
-                // Jam sistem tiruan di kanan kamera
+                // Jam sistem tiruan di kanan kamera (tetap bersih pada mode Bulatan)
                 Text(
                     text = "09:41",
                     color = TextPrimary.copy(alpha = 0.86f),
@@ -318,14 +318,14 @@ fun GalaxyM11LivePreview(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    text = "Pratinjau ${theme.label} • Samsung Galaxy M11 (720×1560)",
+                    text = "${settings.idleShapeMode.label} • ${theme.label} • Galaxy M11 (720×1560)",
                     color = TextSecondary.copy(alpha = 0.78f),
                     fontSize = 10.sp,
                     fontFamily = SpaceGrotesk,
                 )
             }
 
-            // Overlay LN Island asli dikompensasi padding glow agar presisi di atas kamera
+            // Overlay LN Island asli dikompensasi padding halo agar presisi di atas kamera
             val fakeQueue = if (sampleItem is IslandItem.NotificationItem) {
                 listOf(sampleItem, sampleItem.copy(id = "orbit_2"), sampleItem.copy(id = "orbit_3"))
             } else emptyList()
@@ -334,8 +334,8 @@ fun GalaxyM11LivePreview(
                 modifier = Modifier
                     .fillMaxSize()
                     .offset(
-                        x = (settings.posXDp - ISLAND_GLOW_PAD_DP.value).dp,
-                        y = (settings.posYDp - ISLAND_GLOW_PAD_DP.value).dp,
+                        x = (settings.activePosXDp() - ISLAND_GLOW_PAD_DP.value).dp,
+                        y = (settings.activePosYDp() - ISLAND_GLOW_PAD_DP.value).dp,
                     ),
             ) {
                 DynamicIslandOverlay(
